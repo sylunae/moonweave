@@ -25,7 +25,6 @@ export const chartImportCopy = {
 export const youtubeImportCopy = {
   toggle: { zh: '从 YouTube 导入', en: 'Import from YouTube' },
   link: { zh: 'YouTube 视频链接', en: 'YouTube video link' },
-  unsupported: { zh: 'YouTube 导入需要 Windows x64 桌面版。', en: 'YouTube import requires the Windows x64 desktop app.' },
   install: { zh: '下载并安装插件', en: 'Download and install plugin' },
   requirements: { zh: '首次导入需安装 yt-mp3 插件（yt-dlp 和 FFmpeg，约 53 MB）。', en: 'First-time import requires the yt-mp3 plugin (yt-dlp and FFmpeg, about 53 MB).' },
   loading: { zh: '正在检查插件…', en: 'Checking plugin…' },
@@ -35,7 +34,6 @@ export const youtubeImportCopy = {
   retry: { zh: '重试', en: 'Retry' },
   download: { zh: '导入音频与信息', en: 'Import audio and details' },
   downloading: { zh: '正在读取视频信息并下载 MP3…', en: 'Reading video details and downloading MP3…' },
-  imported: { zh: '已填入导入信息，可以继续编辑。', en: 'Imported details are ready to edit.' },
   errors: {
     link: { zh: '请输入有效的 YouTube 视频链接。', en: 'Enter a valid YouTube video link.' },
     tools: { zh: '请先安装 yt-mp3 插件。', en: 'Install the yt-mp3 plugin first.' },

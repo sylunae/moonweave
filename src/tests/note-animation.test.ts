@@ -5,7 +5,7 @@ import { DEFAULT_CHART, normalizeChart, type ChartNote } from '@/features/chart/
 import { compileMotion, MotionGeometry } from '@/features/playtest/noteMotion'
 import type { VisualNote } from '@/features/playtest/speedGeometry'
 import { createChartPackage, readChartPackage } from '@/features/chart/chartPackage'
-import { chooseDifficulty } from '@/features/chart/libraryMetadata'
+import { selectTrack } from '@/features/chart/chartTracks'
 import { editSnapshot, restoreEdit, shiftChartOffset } from '@/features/chart/editHistory'
 import { beatAtTime, retimeInitialBpm } from '@/features/chart/tempoMap'
 
@@ -76,7 +76,7 @@ it('keeps notes with an initial hide key hidden through preroll until their reve
   expect(visible(later, 1660)).toHaveLength(0)
 })
 
-it('migrates legacy animations and round-trips per-note properties through difficulty changes, retiming and undo', async () => {
+it('migrates legacy animations and round-trips per-note properties through chart changes, retiming and undo', async () => {
   const animation = { ...slow, keys: { speed: [key(2, 0)], hitOffset: [key(150, 12)] } }
   const legacy = { id: 'slow', name: 'Slow', ...animation }
   const legacyNote = { ...note, animationId: 'slow', visualOnly: true }
@@ -86,12 +86,12 @@ it('migrates legacy animations and round-trips per-note properties through diffi
   })
   expect(chart.notes[0]).toEqual({ ...note, animation, visualOnly: true })
   expect(chart).not.toHaveProperty('animations')
-  const next = chooseDifficulty(chart, 1)
+  const next = selectTrack(chart, 2)
   expect(next.notes[0].animation).toEqual(animation)
   const imported = normalizeChart((await readChartPackage(await createChartPackage(next, {}))).chart)
   expect(imported.notes[0]).toEqual({ ...note, id: 'b', animation, visualOnly: true, disabled: true })
   expect(normalizeChart({ notes: [{ ...note, disabled: 'true' }] }).notes).toEqual([note])
-  const restored = chooseDifficulty(imported, 0)
+  const restored = selectTrack(imported, 1)
   expect(restored.notes).toEqual(chart.notes)
   expect(shiftChartOffset(retimeInitialBpm(restored, 240), 120).notes[0].animation).toEqual(animation)
   expect(restoreEdit({ ...restored, notes: [] }, editSnapshot(chart)).notes).toEqual(chart.notes)

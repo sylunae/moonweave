@@ -6,7 +6,8 @@ import { youtubeImportCopy as copy } from '@/config/app'
 import type { YoutubeChartImport, YoutubeImportAPI } from '@/shared/electron'
 import { youtubeVideoId } from '@/shared/youtubeUrl'
 
-export function YoutubeImportFields({ onImported, onDownloading }: {
+export function YoutubeImportFields({ disabled, onImported, onDownloading }: {
+  disabled: boolean
   onImported(id: string, media: YoutubeChartImport): void
   onDownloading(value: boolean): void
 }) {
@@ -18,7 +19,6 @@ export function YoutubeImportFields({ onImported, onDownloading }: {
   const [check, setCheck] = useState(0)
   const [url, setUrl] = useState('')
   const [busy, setBusy] = useState<'install' | 'download'>()
-  const [notice, setNotice] = useState<{ zh: string; en: string }>()
   const [error, setError] = useState<{ zh: string; en: string }>()
   const live = useRef(false)
   const request = useRef<string | undefined>(undefined)
@@ -34,7 +34,7 @@ export function YoutubeImportFields({ onImported, onDownloading }: {
   }, [api])
 
   useEffect(() => {
-    if (!open || !api || busy) return
+    if (!api || busy) return
     let current = true
     let timer: number | undefined
     async function refresh(tools: YoutubeImportAPI) {
@@ -49,10 +49,10 @@ export function YoutubeImportFields({ onImported, onDownloading }: {
     }
     void refresh(api)
     return () => { current = false; window.clearTimeout(timer) }
-  }, [api, busy, check, open])
+  }, [api, busy, check])
 
   const install = async () => {
-    if (!api || busy) return
+    if (!api || busy || disabled) return
     setBusy('install')
     setError(undefined)
     try {
@@ -66,8 +66,7 @@ export function YoutubeImportFields({ onImported, onDownloading }: {
   }
 
   const download = async () => {
-    if (!api || status !== 'ready' || busy || request.current) return
-    setNotice(undefined)
+    if (!api || status !== 'ready' || disabled || busy || request.current) return
     if (!youtubeVideoId(url)) {
       setError(copy.errors.link)
       return
@@ -81,9 +80,9 @@ export function YoutubeImportFields({ onImported, onDownloading }: {
       const result = await api.download(id, url.trim())
       if (!live.current) return
       if (result.ok) {
+        if (staged.current) void api.discard(staged.current).catch(() => {})
         staged.current = id
         onImported(id, result.media)
-        setNotice(copy.imported)
       } else {
         setError(copy.errors[result.reason])
       }
@@ -98,13 +97,14 @@ export function YoutubeImportFields({ onImported, onDownloading }: {
     }
   }
 
-  return <div className="wide space-y-2">
-    <GameButton type="button" aria-expanded={open} disabled={busy === 'download'} onClick={() => setOpen(!open)}>{t(copy.toggle)}</GameButton>
+  if (!api || status === 'unsupported' || (!open && (status === undefined || status === 'error'))) return null
+
+  return <fieldset disabled={disabled} className="space-y-2">
+    <GameButton type="button" className="w-full" aria-expanded={open} disabled={disabled || busy === 'download'} onClick={() => setOpen(!open)}>{t(copy.toggle)}</GameButton>
     {open && <>
-      {!api || status === 'unsupported' ? <small className="block">{t(copy.unsupported)}</small> : <>
         {status === 'ready' ? <>
           <label>{t(copy.link)}<Input inputMode="url" autoComplete="off" maxLength={4096} placeholder="https://www.youtube.com/watch?v=…"
-            disabled={busy === 'download'} value={url} onChange={event => { setUrl(event.target.value); setError(undefined); setNotice(undefined) }}
+            disabled={disabled || busy === 'download'} value={url} onChange={event => { setUrl(event.target.value); setError(undefined) }}
             onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void download() } }} /></label>
           <GameButton type="button" disabled={Boolean(busy) || !url.trim()} onClick={() => void download()}>{t(copy.download)}</GameButton>
         </> : status === 'error' ? <div className="library-media-picker">
@@ -114,9 +114,7 @@ export function YoutubeImportFields({ onImported, onDownloading }: {
           <GameButton type="button" onClick={() => void install()}>{t(copy.install)}</GameButton>
         </> : <small className="block" role="status">{t(busy === 'install' || status === 'installing' ? copy.installing : copy.loading)}</small>}
         {busy === 'download' && <small className="block" role="status">{t(copy.downloading)}</small>}
-        {notice && <small className="block" role="status">{t(notice)}</small>}
         {error && <small className="block" role="alert">{t(error)}</small>}
-      </>}
     </>}
-  </div>
+  </fieldset>
 }

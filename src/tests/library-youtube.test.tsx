@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { LibraryForm } from '@/features/chart/LibraryForm'
-import { DEFAULT_CHART, normalizeChart } from '@/features/chart/types'
+import { NewSongDialog } from '@/features/chart/NewSongDialog'
 import type { YoutubeImportAPI } from '@/shared/electron'
 import { youtubeVideoId } from '@/shared/youtubeUrl'
 
@@ -13,14 +12,14 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('installs on demand and stages the imported audio until the chart is created', async () => {
+it('installs on demand and creates a song as soon as the YouTube audio is ready', async () => {
   let status: 'ready' | 'missing' = 'missing'
   const api = {
     status: vi.fn(async () => status),
     install: vi.fn(async () => { status = 'ready' }),
     download: vi.fn<YoutubeImportAPI['download']>().mockResolvedValue({
       ok: true,
-      media: { title: 'Song title', artist: 'Composer', audioName: 'Song title.mp3', duration: 153_500 },
+      media: { title: 'Song title', artist: 'Composer', duration: 153_500 },
     }),
     discard: vi.fn(async () => {}),
   }
@@ -28,8 +27,9 @@ it('installs on demand and stages the imported audio until the chart is created'
   vi.stubGlobal('moonweave', { youtube: api })
   const onSave = vi.fn(async () => true)
   const onClose = vi.fn()
-  const { unmount } = render(<LibraryForm chart={normalizeChart(DEFAULT_CHART)} creating onSave={onSave} onClose={onClose} />)
-  fireEvent.click(screen.getByRole('button', { name: 'Import from YouTube' }))
+  const { unmount } = render(<NewSongDialog onSave={onSave} onClose={onClose} />)
+  expect(screen.getByRole('button', { name: 'Choose audio file' })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'Import from YouTube' }))
   const install = await screen.findByRole('button', { name: 'Download and install plugin' })
   expect(api.install).not.toHaveBeenCalled()
   expect(api.download).not.toHaveBeenCalled()
@@ -37,23 +37,26 @@ it('installs on demand and stages the imported audio until the chart is created'
   const link = await screen.findByRole('textbox', { name: 'YouTube video link' })
   fireEvent.change(link, { target: { value: 'https://youtu.be/abc_Abc-123' } })
   fireEvent.keyDown(link, { key: 'Enter' })
-  await screen.findByText('Song title.mp3')
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   expect(api.install).toHaveBeenCalledOnce()
   expect(api.download).toHaveBeenCalledExactlyOnceWith(expect.any(String), 'https://youtu.be/abc_Abc-123')
-  expect(onSave).not.toHaveBeenCalled()
-  expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('Song title')
-  expect((screen.getByLabelText('Artist') as HTMLInputElement).value).toBe('Composer')
-  expect((screen.getByLabelText('Duration (seconds)') as HTMLInputElement).value).toBe('153.5')
-  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Edited track title' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-  await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   const requestId = api.download.mock.calls[0][0]
   expect(onSave).toHaveBeenCalledExactlyOnceWith(
-    expect.objectContaining({ title: 'Edited track title', artist: 'Composer', duration: 153_500 }),
+    expect.objectContaining({ title: 'Song title', artist: 'Composer', duration: 153_500 }),
     expect.objectContaining({ youtubeImportId: requestId }),
   )
   unmount()
   expect(api.discard).toHaveBeenCalledWith(requestId)
+})
+
+it('shows only the local audio source when the desktop import is unsupported', async () => {
+  const status = vi.fn(async () => 'unsupported')
+  vi.stubGlobal('sylunae', { platform: 'electron' })
+  vi.stubGlobal('moonweave', { youtube: { status } })
+  render(<NewSongDialog onSave={vi.fn()} onClose={vi.fn()} />)
+  await waitFor(() => expect(status).toHaveBeenCalledOnce())
+  expect(screen.getByRole('button', { name: 'Choose audio file' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Import from YouTube' })).toBeNull()
 })
 
 it('accepts video links, dropping playlist and timestamp parameters', () => {

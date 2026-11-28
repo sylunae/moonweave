@@ -2,3 +2,5 @@ allowBuilds:
   electron: true
   electron-winstaller: true
   esbuild: true
+minimumReleaseAgeExclude:
+  - music-metadata@13.0.2

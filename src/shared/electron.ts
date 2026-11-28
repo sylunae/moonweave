@@ -37,6 +37,7 @@ export interface ChartInfoMedia {
   audio?: File
   background?: File | null
   cover?: File | null
+  embeddedCover?: Uint8Array
   youtubeImportId?: string
 }
 
@@ -44,8 +45,6 @@ export interface YoutubeChartImport {
   title: string
   artist: string
   duration: number
-  audioName: string
-  cover?: Uint8Array
 }
 
 export type YoutubeImportResult =

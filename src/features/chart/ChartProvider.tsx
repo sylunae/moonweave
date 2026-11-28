@@ -1,9 +1,11 @@
-import { chooseDifficulty, emptyDifficultyTrack, libraryMetadata, newChartMetadata, tiers, totalNotes } from './libraryMetadata'
+import { libraryMetadata } from './libraryMetadata'
+import { activeTrackId, addTrack, removeTrack, selectTrack, totalNotes } from './chartTracks'
 import { GameToast } from '@/components/ui/game-controls'
 import { editSnapshot, restoreEdit, type EditSnapshot } from './editHistory'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { migrateLegacyChartPreferences, usePreferences } from '@/app/preferences'
 import type { ChartInfoMedia, ChartLibraryItem } from '@/shared/electron'
+import { embeddedCoverExtension } from '@/shared/embeddedCover'
 import { PlaybackClock } from '@/features/playtest/PlaybackClock'
 import { deleteWebChart, listWebCharts, readWebChart, writeWebChart } from './webLibrary'
 import { chartPackageAccept, createChartPackage, isChartPackageFile, readChartPackage } from './chartPackage'
@@ -38,7 +40,7 @@ const packagedAssetBlob = (asset: { data: Uint8Array; name: string }) => {
 }
 const webSummary = (id: string, chart: Chart, updatedAt: number, coverUrl = ''): ChartLibraryItem => {
   const library = libraryMetadata(chart.library)
-  return { id, library, title: chart.title, artist: chart.artist, audioName: chart.audioName, noteCount: totalNotes(chart.notes, chart.tracks, library.levels, library.tier), updatedAt, coverUrl }
+  return { id, library, title: chart.title, artist: chart.artist, audioName: chart.audioName, noteCount: totalNotes(chart), updatedAt, coverUrl }
 }
 
 interface ChartContextValue {
@@ -62,7 +64,7 @@ interface ChartContextValue {
   setCurrentTime(time: number): void
   setPlaybackRate(rate: number): void
   commitNotes(notes: ChartNote[]): void
-  importNotes(notes: ChartNote[], chartId: string, tier: number): Promise<'saved' | 'unsaved' | 'stale' | 'duration' | 'duplicate'>
+  importNotes(notes: ChartNote[], chartId: string, trackId: number): Promise<'saved' | 'unsaved' | 'stale' | 'duration' | 'duplicate'>
   commitEdit(update: (chart: Chart) => Chart): void
   applyAiImport(plan: AiPlan): Promise<boolean>
   undo(): void
@@ -80,7 +82,9 @@ interface ChartContextValue {
   saveChartInfo(id: string, chart: Chart, media: ChartInfoMedia): Promise<boolean>
   duplicateChart(id: string): Promise<string | null>
   createChart(initial: Chart, media: ChartInfoMedia): Promise<string | null>
-  selectChart(id: string, tier?: number): Promise<boolean>
+  selectChart(id: string, trackId?: number): Promise<boolean>
+  addChartTrack(id: string): Promise<number | null>
+  deleteChartTrack(id: string, trackId: number): Promise<boolean>
   deleteChart(id: string): Promise<boolean>
   revealLibrary(): Promise<void>
   togglePlay(playbackRate: number, subdivision: number, signal?: AbortSignal): Promise<void>
@@ -192,9 +196,9 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
       return [next, ...items.filter((candidate) => candidate.id !== item.id)].sort((a, b) => b.updatedAt - a.updatedAt)
     })
   }, [])
-  const queueWrite = useCallback(<T,>(id: string, snapshot: Chart, write: () => Promise<T>) => {
+  const queueWrite = useCallback(<T,>(id: string, snapshot: Chart | undefined, write: () => Promise<T>) => {
     if (!id) return Promise.resolve(false as const)
-    queuedSnapshotRef.current = { id, snapshot }
+    if (snapshot) queuedSnapshotRef.current = { id, snapshot }
     setStorageStatus('saving')
     const operation = async () => {
       if (deletedIdsRef.current.has(id)) return false as const
@@ -208,15 +212,18 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     writeQueueRef.current = queued
     return queued
   }, [showToast])
-  const persistSnapshot = useCallback((id: string, snapshot: Chart, assets: { audio?: Blob; background?: Blob | null; cover?: Blob | null; coverUrl?: string } = {}, autosave = false) =>
+  const writeSnapshot = useCallback(async (id: string, snapshot: Chart, assets: { audio?: Blob; background?: Blob | null; cover?: Blob | null; coverUrl?: string } = {}) => {
+    const item = window.moonweave
+      ? await window.moonweave.writeChart(id, snapshot)
+      : webSummary(id, snapshot, (await writeWebChart(id, snapshot, assets)).updatedAt, assets.coverUrl)
+    updateSummary(item, window.moonweave ? false : assets.cover === undefined)
+    return true
+  }, [updateSummary])
+  const persistSnapshot = useCallback((id: string, snapshot: Chart, assets?: Parameters<typeof writeSnapshot>[2], autosave = false) =>
     queueWrite(id, snapshot, async () => {
       if (autosave && (activeIdRef.current !== id || chartRef.current !== snapshot)) return true
-      const item = window.moonweave
-        ? await window.moonweave.writeChart(id, snapshot)
-        : webSummary(id, snapshot, (await writeWebChart(id, snapshot, assets)).updatedAt, assets.coverUrl)
-      updateSummary(item, window.moonweave ? false : assets.cover === undefined)
-      return true
-    }), [queueWrite, updateSummary])
+      return writeSnapshot(id, snapshot, assets)
+    }), [queueWrite, writeSnapshot])
   const flushActiveChart = useCallback(() => persistSnapshot(activeIdRef.current, chartRef.current), [persistSnapshot])
   const migrateLegacyPreferences = useCallback((input: unknown) => {
     setPreferences((current) => migrateLegacyChartPreferences(current, input))
@@ -287,26 +294,34 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timer)
   }, [activeChartId, chart, libraryReady, persistSnapshot])
 
-  const selectChart = useCallback(async (id: string, tier?: number) => {
+  const resetTrack = useCallback((next: Chart) => {
+    stopPlayback()
+    if (audioRef.current) audioRef.current.currentTime = 0
+    playbackClockRef.current.reset(0)
+    chartRef.current = next; setChart(next); setCurrentTimeState(0)
+    historyRef.current = []; futureRef.current = []; setHistory([]); setFuture([])
+  }, [stopPlayback])
+
+  const selectChart = useCallback(async (id: string, trackId?: number) => {
     if (!id) return false
     if (id === activeIdRef.current) {
-      const next = tier === undefined ? chartRef.current : chooseDifficulty(chartRef.current, tier)
-      if (next !== chartRef.current) {
-        stopPlayback()
-        if (audioRef.current) audioRef.current.currentTime = 0
-        playbackClockRef.current.reset(0)
-        chartRef.current = next; setChart(next); setCurrentTimeState(0)
-        historyRef.current = []; futureRef.current = []; setHistory([]); setFuture([])
-      }
+      const next = trackId === undefined ? chartRef.current : selectTrack(chartRef.current, trackId)
+      if (trackId !== undefined && activeTrackId(next) !== trackId) return false
+      if (next !== chartRef.current) resetTrack(next)
       return true
     }
     if (activeIdRef.current && !await flushActiveChart()) return false
     const record = await readManagedChart(id)
     if (!record) { showToast(text('找不到这份谱面', 'Chart not found')); return false }
-    const next = tier === undefined ? record.chart : chooseDifficulty(record.chart, tier)
+    const next = trackId === undefined ? record.chart : selectTrack(record.chart, trackId)
+    if (trackId !== undefined && activeTrackId(next) !== trackId) {
+      if (record.audioUrl.startsWith('blob:')) URL.revokeObjectURL(record.audioUrl)
+      if (record.backgroundUrl.startsWith('blob:')) URL.revokeObjectURL(record.backgroundUrl)
+      return false
+    }
     activeIdRef.current = id; setActiveChartId(id); resetSession(next, record.audioUrl, record.backgroundUrl, record.coverUrl)
     return true
-  }, [flushActiveChart, readManagedChart, resetSession, showToast, stopPlayback])
+  }, [flushActiveChart, readManagedChart, resetSession, resetTrack, showToast])
 
   const writeChartInfo = useCallback((id: string, next: Chart, media: ChartInfoMedia, creating = false) =>
     queueWrite(id, activeIdRef.current === id ? chartRef.current : next, async () => {
@@ -317,10 +332,15 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
         return { chart: saved, audioUrl: record.audioUrl, backgroundUrl: record.backgroundUrl, coverUrl: record.coverUrl }
       }
       const saved = { ...next }
+      const embedded = media.embeddedCover
+      const extension = embedded && embeddedCoverExtension(embedded)
+      const cover = embedded && extension
+        ? new File([new Uint8Array(embedded)], `cover.${extension}`, { type: `image/${extension === 'jpg' ? 'jpeg' : extension}` })
+        : media.cover
       if (media.audio) { saved.audioPath = 'indexeddb'; saved.audioName = media.audio.name }
-      if (media.cover !== undefined) {
-        saved.coverPath = media.cover ? 'indexeddb' : ''
-        saved.coverName = media.cover?.name ?? ''
+      if (cover !== undefined) {
+        saved.coverPath = cover ? 'indexeddb' : ''
+        saved.coverName = cover?.name ?? ''
       }
       if (media.background !== undefined) {
         saved.backgroundPath = media.background ? 'indexeddb' : ''
@@ -328,9 +348,9 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
         saved.backgroundType = !media.background ? '' : /\.(mp4|webm)$/i.test(media.background.name) ? 'video' : 'image'
         if (saved.backgroundType !== 'video') saved.backgroundVideoStartTime = 0
       }
-      const record = await writeWebChart(id, saved, media)
+      const record = await writeWebChart(id, saved, extension ? { ...media, cover } : media)
       const coverUrls = webCoverUrlsRef.current
-      if (media.cover !== undefined) {
+      if (cover !== undefined) {
         const previous = coverUrls.get(id)
         if (previous) URL.revokeObjectURL(previous)
         coverUrls.delete(id)
@@ -338,7 +358,7 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
       }
       const coverUrl = coverUrls.get(id) ?? ''
       const loadMedia = creating || id === activeIdRef.current
-      updateSummary(webSummary(id, saved, record.updatedAt, coverUrl), media.cover === undefined)
+      updateSummary(webSummary(id, saved, record.updatedAt, coverUrl), cover === undefined)
       return {
         chart: saved, coverUrl,
         audioUrl: loadMedia && media.audio ? URL.createObjectURL(media.audio) : '',
@@ -349,15 +369,12 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     if (!media.audio && (!media.youtubeImportId || !window.moonweave?.youtube)) return null
     if (activeIdRef.current && !await flushActiveChart()) return null
     const id = createChartId()
-    const library = newChartMetadata(initial.library)
-    const tracks = Object.fromEntries(tiers.flatMap((_, tier) =>
-      tier === library.tier ? [] : [[tier, emptyDifficultyTrack()]]))
-    const created = { ...initial, library, tracks }
+    const { difficultyName, level, tracks, ...song } = initial
+    const created = { ...song, trackId: 1, library: { ...libraryMetadata(initial.library), status: 'draft' as const } }
     const record = await writeChartInfo(id, created, media, true)
     if (!record) return null
     queuedSnapshotRef.current = { id, snapshot: record.chart }
     activeIdRef.current = id; setActiveChartId(id); resetSession(record.chart, record.audioUrl, record.backgroundUrl, record.coverUrl)
-    if (record.audioUrl) setBpmRequest({ sequence: audioImportSequence.current, id, url: record.audioUrl })
     return id
   }, [flushActiveChart, resetSession, writeChartInfo])
   const inspectAudio = useCallback(async (id: string) => {
@@ -366,14 +383,36 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     return (await readWebChart(id))?.audio || ''
   }, [audioUrl])
   const inspectChart = useCallback(async (id: string) => id === activeIdRef.current ? chartRef.current : readChartForExport(id), [readChartForExport])
+  const updateChartTracks = useCallback((id: string, update: (chart: Chart) => Chart) =>
+    queueWrite(id, undefined, async () => {
+      const current = await inspectChart(id)
+      if (!current) return null
+      const next = update(current)
+      if (next === current) return null
+      await writeSnapshot(id, next)
+      if (id === activeIdRef.current && current === chartRef.current) {
+        queuedSnapshotRef.current = { id, snapshot: next }
+        resetTrack(next)
+      }
+      return next
+    }), [inspectChart, queueWrite, resetTrack, writeSnapshot])
+  const addChartTrack = useCallback(async (id: string) => {
+    const next = await updateChartTracks(id, addTrack)
+    return next ? activeTrackId(next) : null
+  }, [updateChartTracks])
+  const deleteChartTrack = useCallback(async (id: string, trackId: number) =>
+    !!await updateChartTracks(id, chart => removeTrack(chart, trackId)), [updateChartTracks])
   const saveChartInfo = useCallback(async (id: string, next: Chart, media: ChartInfoMedia) => {
     const record = await writeChartInfo(id, next, media)
     if (!record) return false
     if (activeIdRef.current === id) {
       queuedSnapshotRef.current = { id, snapshot: record.chart }
-      chartRef.current = record.chart
-      setChart(record.chart)
-      historyRef.current = []; futureRef.current = []; setHistory([]); setFuture([])
+      if (activeTrackId(chartRef.current) !== activeTrackId(record.chart)) resetTrack(record.chart)
+      else {
+        chartRef.current = record.chart
+        setChart(record.chart)
+        historyRef.current = []; futureRef.current = []; setHistory([]); setFuture([])
+      }
       if (media.audio) {
         stopPlayback()
         replaceAudioUrl(record.audioUrl, record.audioUrl.startsWith('blob:'))
@@ -384,7 +423,7 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
       if (media.cover !== undefined) setCoverUrl(record.coverUrl)
     }
     return true
-  }, [replaceAudioUrl, replaceBackgroundUrl, stopPlayback, writeChartInfo])
+  }, [replaceAudioUrl, replaceBackgroundUrl, resetTrack, stopPlayback, writeChartInfo])
   const duplicateChart = useCallback(async (id: string) => {
     if (activeIdRef.current === id && !await flushActiveChart()) return null
     if (window.moonweave) {
@@ -395,7 +434,8 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     const record = await readWebChart(id)
     if (!record) return null
     const newId = createChartId()
-    const copy = { ...record.chart, title: record.chart.title + text('（副本）', ' (Copy)'), library: { ...libraryMetadata(record.chart.library), status: 'draft' as const } }
+    const source = normalizeManagedChart(record.chart)
+    const copy = { ...source, title: source.title + text('（副本）', ' (Copy)'), library: { ...libraryMetadata(source.library), status: 'draft' as const } }
     const url = record.cover ? URL.createObjectURL(record.cover) : ''
     if (!await persistSnapshot(newId, copy, { audio: record.audio, background: record.background, cover: record.cover, coverUrl: url })) {
       if (url) URL.revokeObjectURL(url)
@@ -637,8 +677,8 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
   const commitNotes = useCallback((notes: ChartNote[]) => {
     commitEdit((previous) => ({ ...previous, notes: [...notes].sort((a, b) => a.time - b.time) }))
   }, [commitEdit])
-  const importNotes = useCallback<ChartContextValue['importNotes']>(async (notes, chartId, tier) => {
-    if (activeIdRef.current !== chartId || libraryMetadata(chartRef.current.library).tier !== tier || !notes.length) return 'stale'
+  const importNotes = useCallback<ChartContextValue['importNotes']>(async (notes, chartId, trackId) => {
+    if (activeIdRef.current !== chartId || activeTrackId(chartRef.current) !== trackId || !notes.length) return 'stale'
     const issue = noteImportIssue(notes, chartRef.current.duration)
     if (issue) return issue
     stopPlayback()
@@ -747,13 +787,13 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<ChartContextValue>(() => ({
     improvising, setImprovising, chart, setChart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, audioRef, currentTime, isPlaying,
     historyLength: history.length, futureLength: future.length, toast,
-    setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, deleteChart, revealLibrary, togglePlay, showToast,
-  }), [improvising, chart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, currentTime, isPlaying, history.length, future.length, toast, setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, deleteChart, revealLibrary, togglePlay, showToast])
+    setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast,
+  }), [improvising, chart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, currentTime, isPlaying, history.length, future.length, toast, setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast])
   return <ChartContext.Provider value={value}>
     <audio ref={audioRef} src={audioUrl || undefined} preload="auto" onLoadedMetadata={(event) => {
       if (event.currentTarget.currentSrc === preparedAudioRef.current?.url) return
       const duration = event.currentTarget.duration * 1000
-      if (Number.isFinite(duration)) setChart((current) => ({ ...current, duration }))
+      if (Number.isFinite(duration) && duration > 0) setChart((current) => current.duration === duration ? current : { ...current, duration })
     }} onError={(event) => {
       const failedUrl = event.currentTarget.currentSrc
       if (!failedUrl) return

@@ -1,5 +1,6 @@
 import { createEditorNoteIndex, visibleEditorNotes } from '../chart/editorTimeline'
-import { scrollSpeedMap, type ChartEffect } from '../chart/effects/scrollSpeed'
+import { scrollSpeedMap, type ChartEffect, type ScrollSpeedMap } from '../chart/effects/scrollSpeed'
+import { beatLinesInRange, type TempoSource } from '../chart/tempoMap'
 import type { ChartNote } from '../chart/types'
 
 export interface VisualNote extends ChartNote {
@@ -10,6 +11,15 @@ export interface VisualNote extends ChartNote {
   head?: number
   shift?: number
   opacity?: number
+}
+
+export function createSpeedBeatPositions(tempo: TempoSource, map: ScrollSpeedMap) {
+  const positions: number[] = []
+  for (const line of beatLinesInRange(tempo, 0, tempo.duration, 1)) {
+    const position = map.positionAt(line.time)
+    if (positions.at(-1) !== position) positions.push(position)
+  }
+  return positions
 }
 
 /** Build once per chart. A hold stays continuous across speed changes and stops. */

@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>织月制谱 · Moonweave</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2ff;--surface:#fff;--panel:#e5e9f7;--line:#c9d0e4;--ink:#101522;--muted:#596176;--brand:#0786a5;--accent:#d7f7ff;font:14px/1.45 system-ui,sans-serif}
+@media(prefers-color-scheme:dark){:root{--bg:#070911;--surface:#0d101b;--panel:#171b29;--line:#353a51;--ink:#eef2ff;--muted:#a5aec9;--brand:#28d7ff;--accent:#102733}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);overflow:hidden}
+h1,h2,p{margin:0}
+h1{font-size:23px}
+h2{font-size:20px}
+small{color:var(--muted)}
+button,input,select,.button{font:inherit;color:inherit;min-width:0;border:1px solid var(--line);border-radius:5px;background:var(--surface);padding:7px 10px}
+button,.button{display:inline-flex;align-items:center;justify-content:center;cursor:pointer;text-decoration:none}
+button:hover,.button:hover,[aria-current="true"],.primary{border-color:var(--brand);background:var(--accent)}
+:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
+.row,.stack,.bar{display:flex;gap:8px}
+.row,.bar{align-items:center}
+.stack{flex-direction:column}
+.wrap,.bar{flex-wrap:wrap}
+.grow{flex:1;min-width:0}
+.scroll{min-height:0;overflow:auto}
+.screen{height:100dvh;display:flex;flex-direction:column}
+.shell{padding-inline:clamp(12px,2.8vw,44px);background:radial-gradient(ellipse at 79% 47%,color-mix(in srgb,var(--brand) 12%,transparent),transparent 62%)}
+.bar{padding-block:15px;position:relative;z-index:2;border-bottom:1px solid var(--line);flex:none}
+.title{display:flex;align-items:center;gap:10px}
+.title::before{content:"";display:block;width:12px;height:12px;transform:rotate(45deg);background:var(--brand)}
+.player{position:relative}
+.player img{width:19px;height:19px;border-radius:50%;margin-right:5px}
+.menu{position:absolute;right:0;top:calc(100% + 8px);width:150px;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--surface)}
+.library-stage{display:flex;flex:1;min-height:0;gap:clamp(15px,3vw,44px)}
+.songs,.song-detail{flex:1;min-width:0;padding-top:20px}
+.record{justify-content:flex-start;text-align:left;gap:10px;width:100%;min-height:67px;margin-bottom:9px;background:var(--panel)}
+.record[aria-current="true"]{min-height:80px;background:var(--accent)}
+.record small{display:block}
+.art{display:block;width:44px;aspect-ratio:1;flex:none;border-radius:4px;background:linear-gradient(138deg,var(--cover-color,#6eaac4),#1b2842 62%,var(--cover-color,#6eaac4))}
+.cover{width:min(44%,29vh,285px)}
+.song-heading{align-items:flex-end}
+.song-heading h2{font-size:clamp(24px,4vw,43px)}
+.stat-row,.tiers{display:flex;gap:7px}
+.stat-row>*,.tiers>*{flex:1;min-width:0;text-align:center;padding:6px 2px;background:var(--panel)}
+.tiers button{flex-direction:column;border-bottom:3px solid var(--brand)}
+.density{display:flex;gap:3px;align-items:flex-end;height:48px;border-bottom:1px solid var(--line)}
+.density i{flex:1;background:var(--brand);opacity:.65}
+.library-footer{flex:none;padding-block:9px}
+.detail-actions{padding-block:8px;border-top:1px solid var(--line)}
+.detail-actions .row>*{flex:1;padding-inline:4px}
+.mobile-back{display:none}
+.editor-stage{display:flex;flex:1;min-height:0;gap:clamp(6px,1.3vw,18px);padding-block:13px}
+.rail{align-self:flex-start;overflow:auto}
+.rail button{justify-content:flex-start;white-space:nowrap}
+.editor-canvas{flex:1;min-width:0;border:1px solid var(--line);background:var(--surface)}
+.inspector{flex:0 0 clamp(250px,24vw,360px);background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:12px}
+.inspector h2{font-size:16px}
+.play{position:relative;isolation:isolate;color:#eef6ff;background:radial-gradient(ellipse at 50% 75%,#19294e,transparent 63%),#05070d}
+.play button{color:#eef6ff;background:#16233b;border-color:#5c759c}
+.play small{color:#c1d2ef}
+.pause,.hud,.performance,.tracks,.ready,.combo,.keys,.progress,.judgment{position:absolute}
+.pause{left:12px;top:10px;z-index:1}
+.hud{left:12px;top:62px;z-index:1}
+.hud b{font:750 25px Consolas,monospace}
+.performance{right:12px;top:60px;border:1px solid #465a83;padding:8px;border-radius:5px}
+.tracks{inset:10% 25% 11%;display:flex;background:#192846bb;transform:perspective(620px) rotateX(37deg);transform-origin:50% 90%;border-right:1px solid #60769e}
+.tracks>div{flex:1;border-left:1px solid #60769e;position:relative}
+.tracks i{position:absolute;top:var(--y);height:10px;left:7%;width:86%;background:#54d9fa;border-radius:3px}
+.tracks>div:nth-child(even) i{background:#b290ff}
+.tracks i.hold{height:25%}
+.judgment{inset:auto 25% 19%;border-top:2px solid #9deaff}
+.ready,.combo{top:48%;left:50%;transform:translate(-50%,-50%);text-align:center}
+.ready{align-items:center;background:#080e20e8;border:1px solid #465a83;padding:15px;border-radius:8px;min-width:170px}
+.combo{font-size:36px}.combo small{display:block;font-size:13px}
+.keys{bottom:3%;left:25%;right:25%;display:flex;justify-content:space-around}
+kbd{border:1px solid currentColor;border-radius:4px;padding:1px 6px;font:12px Consolas,monospace}
+.progress{bottom:0;left:0;width:100%;height:3px;background:#2c3a57}
+dialog{width:min(440px,100% - 24px);padding:0;border:1px solid var(--line);border-radius:9px;background:var(--surface);color:var(--ink)}
+dialog::backdrop{background:#0408118c}
+dialog header,dialog .body{padding:13px}
+dialog header{justify-content:space-between;border-bottom:1px solid var(--line)}
+dialog .body>.stack>button,dialog .body>.stack>.button{justify-content:flex-start}
+dialog.sheet{height:100dvh;max-height:none;max-width:none;margin:0 0 0 auto;border-radius:0}
+dialog.settings{width:min(780px,100% - 24px)}
+.settings-body{display:flex;min-height:min(430px,66dvh)}
+.settings-body nav{width:175px;flex:none;padding:11px;background:var(--panel)}
+.settings-pane{padding:15px}
+@media(max-width:1024px){.inspector{display:none}}
+@media(max-width:900px) and (orientation:portrait){.editor-stage{flex-direction:column}.rail{flex-direction:row;align-self:stretch}.rail-left{order:1}.utility{flex:1 0 100%;overflow:auto}}
+@media(max-width:760px){
+ h1{font-size:18px}.bar{padding-block:8px;gap:5px}.bar :is(button,.button){padding-inline:6px}.tools{margin-left:auto}.search{order:2}.filters{order:3;width:100%}.filters>*{flex:1}.library-footer,.performance{display:none}.library:not([data-detail="true"]) .song-detail,.library[data-detail="true"] :is(.songs,.search,.filters){display:none}.library[data-detail="true"] .mobile-back{display:inline-flex;align-self:flex-start}.settings-body{flex-direction:column}.settings-body nav{width:100%;flex-direction:row}.hud{left:60px;top:12px;flex-direction:row}.hud b{font-size:17px}
+}
+@media(orientation:portrait){.tracks{transform:none;inset-inline:10%}.judgment,.keys{left:10%;right:10%}}
+</style>
+</head>
+
+<body>
+<main>
+<section id="manage" class="screen shell library" aria-label="我的谱面">
+  <header class="bar">
+    <h1 class="title">我的谱面 <small>4</small></h1>
+    <input class="search grow" placeholder="搜索标题、曲师" aria-label="搜索标题、曲师">
+    <div class="row filters"><button aria-current="true">全部</button><button>已发布</button><button>草稿</button><button>仅自己</button></div>
+    <div class="row tools"><select aria-label="排序"><option>最近编辑</option><option>标题</option></select><button aria-label="音效">♪</button><button>导入谱面</button><button class="primary">＋ 新建谱面</button><div class="player"><button id="player" aria-expanded="false"><img src="data:image/png;base64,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" alt="">本地玩家 ▾</button><nav id="player-menu" class="menu stack" hidden><a class="button" href="#manage">我的谱面</a><a class="button" href="#editor">编辑器</a><button data-dialog="settings">设置</button></nav></div></div>
+  </header>
+  <div class="library-stage">
+    <div class="songs scroll" aria-label="谱面列表">
+      <button class="record row" data-song="0" aria-current="true"><span>01</span><i class="art"></i><span class="grow"><strong>夜航</strong><small>草稿 · Mira</small></span><b>8</b></button>
+      <button class="record row" data-song="1"><span>02</span><i class="art" style="--cover-color:#a58bce"></i><span class="grow"><strong>折光</strong><small>已发布 · Sylunae</small></span><b>6</b></button>
+      <button class="record row" data-song="2"><span>03</span><i class="art" style="--cover-color:#70ad9a"></i><span class="grow"><strong>潮汐</strong><small>仅自己 · Lumen</small></span><b>9</b></button>
+      <button class="record row" data-song="3"><span>04</span><i class="art" style="--cover-color:#c39c77"></i><span class="grow"><strong>星尘</strong><small>已发布 · Mira</small></span><b>7</b></button>
+    </div>
+    <article class="song-detail stack">
+      <button class="mobile-back" id="library-back">← 谱面列表</button>
+      <div class="scroll grow stack">
+        <div class="row song-heading"><i class="art cover" id="cover"></i><div><small id="status">草稿</small><h2 data-title>夜航</h2><p data-artist>Mira</p></div></div>
+        <div class="tiers"><button>EASY <b>2</b></button><button aria-current="true">NORMAL <b id="level">8</b></button><button>HARD <b>10</b></button><button>EXPERT <b>—</b></button></div>
+        <div class="stat-row"><div><small>物量</small><br><b>428</b></div><div><small>BPM</small><br><b>150</b></div><div><small>时长</small><br><b>02:15</b></div><div><small>平均密度</small><br><b>3.17</b></div></div>
+        <small>物量密度</small><div id="density" class="density" aria-hidden="true"></div><small>◇　最近编辑</small>
+      </div>
+      <div class="detail-actions stack"><a class="button primary" href="#editor">进入制谱器</a><div class="row"><a class="button" href="#playtest">试玩</a><button>编辑信息</button><button>复制</button><button>导出</button><button>删除</button></div></div>
+    </article>
+  </div>
+  <footer class="row library-footer"><kbd>↑ ↓</kbd> 切歌 <kbd>← →</kbd> 难度 <kbd>T</kbd> 试玩 <kbd>E</kbd> 编辑 <kbd>Del</kbd> 删除</footer>
+</section>
+
+<section id="editor" class="screen shell" aria-label="制谱器" hidden>
+  <header class="bar"><a class="button" href="#manage" aria-label="返回谱面库">←</a><h1 class="title grow" data-title>夜航</h1><button class="primary" data-dialog="entry">谱面试玩</button><div class="utility row"><button title="导入音符" aria-label="导入音符">⇧</button><button title="AI 制谱" aria-label="AI 制谱">AI</button><button title="谱面信息" aria-label="谱面信息">▤</button><button title="BPM 变化" aria-label="BPM 变化">♩</button><button title="特效" aria-label="特效">✦</button><button title="谱面设置" aria-label="谱面设置">☷</button></div></header>
+  <div class="editor-stage"><aside class="rail rail-left stack" aria-label="编辑工具"><button class="primary">▶ 播放</button><button>区域</button><button>删除</button><button>↶　↷</button><button>1×</button></aside><div class="editor-canvas" aria-label="四轨编辑区域"></div><aside class="rail stack" aria-label="音符工具"><button>红区</button><button>NOTE</button><button>HOLD</button></aside><aside class="inspector"><h2>音符检查器</h2></aside></div>
+</section>
+
+<section id="playtest" class="screen play" aria-label="游玩与试玩" hidden>
+  <button class="pause" data-dialog="pause" aria-label="暂停">Ⅱ</button>
+  <div class="hud stack"><div><small>SCORE</small><br><b id="score">00000000</b></div><div><small>ACCURACY</small><br><b>100.00%</b></div></div>
+  <div class="performance">60 FPS · P95 16.7 MS<br><small>428 NOTES</small></div>
+  <div class="tracks" aria-hidden="true"><div><i style="--y:23%"></i></div><div><i class="hold" style="--y:36%"></i></div><div><i style="--y:65%"></i></div><div><i style="--y:46%"></i></div></div>
+  <div class="judgment"></div>
+  <div id="ready" class="ready stack"><strong data-title>夜航</strong><small data-artist>Mira</small><button id="start">▶ 开始试玩</button></div>
+  <b id="combo" class="combo" hidden>128<small>PERFECT</small></b>
+  <div class="keys"><kbd>D</kbd><kbd>F</kbd><kbd>J</kbd><kbd>K</kbd></div><div class="progress"></div>
+</section>
+</main>
+
+<dialog id="entry" class="sheet" aria-labelledby="entry-title"><header class="row"><h2 id="entry-title">谱面试玩</h2><button data-close aria-label="关闭">×</button></header><div class="body"><div class="stack"><a class="button" href="#playtest">✦ 即兴制谱</a><a class="button" href="#playtest">▶ 从当前位置开始</a><a class="button" href="#playtest">◇ 从头开始</a></div></div></dialog>
+<dialog id="pause" aria-labelledby="pause-title"><header class="row"><h2 id="pause-title">暂停</h2></header><div class="body"><div class="stack"><small data-title>夜航</small><button data-close>▶ 继续</button><button id="retry">重新开始</button><button data-dialog="settings">设置</button><a class="button" id="leave" href="#manage">退出游玩</a></div></div></dialog>
+<dialog id="settings" class="settings" aria-labelledby="settings-title"><header class="row"><h2 id="settings-title">设置</h2><button data-close aria-label="关闭">×</button></header><div class="settings-body"><nav class="stack" aria-label="设置选项"><button data-tab="appearance" aria-current="true">外观</button><button data-tab="gameplay">谱面游玩</button><button data-tab="about">关于</button></nav><div class="settings-pane grow"><div id="appearance" class="stack"><h2>外观</h2><div class="row wrap"><button>跟随系统</button><button>浅色</button><button>深色</button></div><p>粒子特效</p><p>全局 CSS 色板</p></div><div id="gameplay" class="stack" hidden><h2>谱面游玩</h2><p>按键设置　D　F　J　K</p><p>音符下落速度</p><p>横屏轨道</p></div><div id="about" class="stack" hidden><h2>关于 Moonweave</h2><p>运行环境　Web 浏览器</p><p>应用版本　0.1.0</p></div></div></div></dialog>
+
+<script>
+const get = id => document.getElementById(id)
+const all = selector => [...document.querySelectorAll(selector)]
+const pages = ['manage','editor','playtest']
+const songs = [
+  ['夜航','Mira','草稿','8','#6eaac4'],
+  ['折光','Sylunae','已发布','6','#a58bce'],
+  ['潮汐','Lumen','仅自己','9','#70ad9a'],
+  ['星尘','Mira','已发布','7','#c39c77']
+]
+let page = 'manage'
+let previous = 'manage'
+let resumePause = false
+
+function closeDialogs() {
+  resumePause = false
+  all('dialog[open]').forEach(dialog => dialog.close())
+}
+
+function route() {
+  const target = location.hash.slice(1)
+  const next = pages.includes(target) ? target : 'manage'
+  if (next === 'playtest' && page !== 'playtest') {
+    previous = page
+    get('leave').href = '#' + previous
+    get('leave').textContent = previous === 'editor' ? '返回制谱器' : '退出游玩'
+    resetPlay()
+  }
+  page = next
+  pages.forEach(id => { get(id).hidden = id !== page })
+  closeDialogs()
+  setMenu(false)
+  get('manage').dataset.detail = 'false'
+}
+
+function resetPlay() {
+  get('ready').hidden = false
+  get('combo').hidden = true
+  get('score').textContent = '00000000'
+}
+
+function setMenu(open) {
+  get('player-menu').hidden = !open
+  get('player').setAttribute('aria-expanded', open)
+}
+
+function setTab(tab) {
+  all('[data-tab]').forEach(button => {
+    button.setAttribute('aria-current', button.dataset.tab === tab)
+    get(button.dataset.tab).hidden = button.dataset.tab !== tab
+  })
+}
+
+get('player').onclick = () => setMenu(get('player-menu').hidden)
+get('library-back').onclick = () => { get('manage').dataset.detail = 'false' }
+get('start').onclick = () => {
+  get('ready').hidden = true
+  get('combo').hidden = false
+  get('score').textContent = '00041820'
+}
+get('retry').onclick = () => { get('pause').close(); resetPlay() }
+
+document.addEventListener('click', event => {
+  const control = event.target.closest('button, a')
+  if (!event.target.closest('.player')) setMenu(false)
+  if (!control) return
+  if (control.dataset.song !== undefined) {
+    const [title, artist, status, level, color] = songs[Number(control.dataset.song)]
+    all('[data-title]').forEach(node => { node.textContent = title })
+    all('[data-artist]').forEach(node => { node.textContent = artist })
+    get('status').textContent = status
+    get('level').textContent = level
+    get('cover').style.setProperty('--cover-color', color)
+    all('[data-song]').forEach(button => button.setAttribute('aria-current', button === control))
+    get('manage').dataset.detail = 'true'
+  }
+  if (control.dataset.dialog) {
+    const id = control.dataset.dialog
+    if (id === 'settings') {
+      resumePause = get('pause').open
+      if (resumePause) get('pause').close()
+      setTab(page === 'playtest' ? 'gameplay' : 'appearance')
+      setMenu(false)
+    }
+    get(id).showModal()
+  }
+  if (control.hasAttribute('data-close')) control.closest('dialog').close()
+  if (control.dataset.tab) setTab(control.dataset.tab)
+  if (control.getAttribute('href') === location.hash) closeDialogs()
+})
+
+get('settings').addEventListener('close', () => {
+  if (resumePause && page === 'playtest') get('pause').showModal()
+  resumePause = false
+})
+get('density').append(...[22,36,45,32,62,78,47,68,90,45,31,56,74,57,92,70,49,28].map(value => {
+  const bar = document.createElement('i')
+  bar.style.height = value + '%'
+  return bar
+}))
+window.addEventListener('hashchange', route)
+route()
+</script>
+</body>
+</html>
+

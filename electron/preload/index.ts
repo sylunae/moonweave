@@ -41,7 +41,7 @@ contextBridge.exposeInMainWorld('moonweave', Object.freeze({
   writeChartInfo: (id: string, chart: unknown, media: ChartInfoMedia) => ipcRenderer.invoke('library:write-info', id, chart, {
     audio: selectedPath(media.audio),
     background: selectedPath(media.background),
-    cover: selectedPath(media.cover),
+    cover: media.embeddedCover ?? selectedPath(media.cover),
     youtubeImportId: media.youtubeImportId,
   }),
   deleteChart: (id: string) => ipcRenderer.invoke('library:delete', id),

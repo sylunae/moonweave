@@ -1,5 +1,7 @@
 import { useEffect, useRef, type RefObject } from 'react'
 import { useI18n } from '@/app/i18n'
+import { groupNoteMotion, MotionGeometry } from '@/features/playtest/noteMotion'
+import { createSpeedBeatPositions, createSpeedGeometry, type VisualNote } from '@/features/playtest/speedGeometry'
 import { useChart } from './ChartProvider'
 import { beatAtTime, timeAtBeat } from './tempoMap'
 import { clockTime } from './LibraryCards'
@@ -8,6 +10,10 @@ import type { Chart } from './types'
 const GLOW = 14
 const GLOW_PADDING = GLOW * 2
 const HIT_SIZES = 15
+const MAX_VISIBLE_BEATS = 256
+// Keep the reference travel time of three beats at 120 BPM. Tempo changes
+// affect beat spacing, while scroll effects control travel speed.
+const PREVIEW_HORIZON = 1500
 
 function paintSprite(width: number, height: number, scale: number, paint: (ctx: CanvasRenderingContext2D) => void) {
   const image = document.createElement('canvas')
@@ -71,12 +77,20 @@ export function LibraryPreview({ id, chart, fraction, playhead, elapsed, onClose
     let frame = 0
     const fail = () => { if (live) { showToast(failure); onClose() } }
     const start = Math.max(0, timeAtBeat(chart, Math.floor(beatAtTime(chart, chart.duration * fraction) / 4) * 4))
-    const notes = chart.notes.filter(note => !note.disabled && (note.endTime ?? note.time) >= start).map(note => {
+    const enabled = chart.notes.filter(note => !note.disabled)
+    const gameplayNotes = enabled.filter(note => !note.visualOnly && (note.endTime ?? note.time) >= start)
+    const geometry = createSpeedGeometry(gameplayNotes, chart.effects)
+    const beatPositions = createSpeedBeatPositions(chart, geometry.map)
+    const hits = gameplayNotes.map(note => {
       const head = beatAtTime(chart, note.time)
       return { head, tail: note.endTime === undefined ? head : beatAtTime(chart, note.endTime), lane: note.lane, red: note.red }
     }).sort((a, b) => a.head - b.head)
-    const visible = new Set<(typeof notes)[number]>()
-    let next = 0
+    const visualMotion = Array.from(groupNoteMotion(enabled.filter(note => note.visualOnly)),
+      ({ animation, notes }) => new MotionGeometry(animation, notes, geometry.map, chart))
+    const gameplayCandidates: VisualNote[] = []
+    const visualNotes: VisualNote[] = []
+    const activeHits = new Set<(typeof hits)[number]>()
+    let nextHit = 0
     const style = getComputedStyle(surface)
     const accent = style.color
     const white = style.getPropertyValue('--preview-note').trim()
@@ -116,48 +130,87 @@ export function LibraryPreview({ id, chart, fraction, playhead, elapsed, onClose
       if (playhead.current) playhead.current.style.transform = `translateX(${Math.min(1, now / chart.duration) * graphWidth}px)`
       if (ctx && sprites) {
         const beat = beatAtTime(chart, now)
-        while (next < notes.length && notes[next].head <= beat + 3) {
-          const note = notes[next++]
-          if (beat - note.tail < .55) visible.add(note)
+        while (nextHit < hits.length && hits[nextHit].head <= beat) {
+          const hit = hits[nextHit++]
+          if (beat - hit.tail < .55) activeHits.add(hit)
         }
         const line = width * .84
         const lane = width / 4
-        const y = (noteBeat: number) => line - Math.max(0, noteBeat - beat) * line / 3
+        const position = geometry.map.positionAt(now)
+        const pixelsPerPosition = line / PREVIEW_HORIZON
+        const y = (value: number) => line - (value - position) * pixelsPerPosition
+        const from = position - (width - line + GLOW_PADDING) / pixelsPerPosition
+        const to = position + (line + GLOW_PADDING) / pixelsPerPosition
         ctx.clearRect(0, 0, width, width)
         ctx.fillStyle = white
         ctx.globalAlpha = .14
         for (let i = 1; i < 4; i++) ctx.fillRect(i * lane, 0, 1, width)
+        let firstBeat = 0, end = beatPositions.length
+        while (firstBeat < end) {
+          const middle = (firstBeat + end) >>> 1
+          if (beatPositions[middle] <= position) firstBeat = middle + 1
+          else end = middle
+        }
+        const lastBeat = Math.min(beatPositions.length, firstBeat + MAX_VISIBLE_BEATS)
+        for (let i = firstBeat; i < lastBeat && beatPositions[i] <= position + PREVIEW_HORIZON; i++) {
+          ctx.fillRect(0, y(beatPositions[i]), width, 1)
+        }
         ctx.globalAlpha = 1
         ctx.drawImage(sprites.line, 0, line - GLOW_PADDING, width, sprites.lineHeight)
-        for (const note of visible) {
-          const { head, tail } = note
-          if (beat - tail >= .55) { visible.delete(note); continue }
+        if (visualMotion.length) {
+          visualNotes.length = 0
+          for (const batch of visualMotion) batch.append(visualNotes, now, beat, PREVIEW_HORIZON, position, from, to)
+          for (const note of visualNotes) {
+            const yAt = (value: number) => y(value + (note.shift ?? 0))
+            const headY = yAt(note.head ?? note.time)
+            const x = note.lane * lane
+            const opacity = note.opacity ?? 1
+            if (note.kind === 'hold') {
+              const top = Math.min(yAt(note.endTime ?? note.time), headY - 7)
+              const bottom = yAt(note.time)
+              ctx.fillStyle = note.red ? red : white
+              ctx.globalAlpha = opacity * .45
+              ctx.fillRect(x + lane * .28, top, lane * .44, bottom - top)
+            }
+            ctx.globalAlpha = opacity
+            ctx.drawImage(sprites.heads[note.red ? 1 : 0], x + 5 - GLOW_PADDING, headY - 4 - GLOW_PADDING, sprites.headWidth, sprites.headHeight)
+          }
+          ctx.globalAlpha = 1
+        }
+        for (const note of geometry.visible(position, to, gameplayCandidates)) {
+          if (now >= note.sourceEndTime) continue
           const x = note.lane * lane
           const ink = note.red ? 1 : 0
-          if (tail > head && beat < tail) {
+          const headY = y(Math.max(position, note.time))
+          if (note.kind === 'hold') {
+            const tailY = y(note.endTime ?? note.time)
             ctx.fillStyle = note.red ? red : white
             ctx.globalAlpha = .45
-            ctx.fillRect(x + lane * .28, y(tail), lane * .44, y(head) - y(tail))
+            ctx.fillRect(x + lane * .28, tailY, lane * .44, headY - tailY)
             ctx.globalAlpha = 1
           }
-          if (beat < head || beat < tail) {
-            ctx.drawImage(sprites.heads[ink], x + 5 - GLOW_PADDING, y(head) - 4 - GLOW_PADDING, sprites.headWidth, sprites.headHeight)
+          ctx.drawImage(sprites.heads[ink], x + 5 - GLOW_PADDING, headY - 4 - GLOW_PADDING, sprites.headWidth, sprites.headHeight)
+        }
+        for (const hit of activeHits) {
+          const { head, tail } = hit
+          const fade = Math.max(0, beat - tail) / .55
+          if (fade >= 1) {
+            activeHits.delete(hit)
+            continue
           }
-          if (beat >= head) {
-            const fade = Math.max(0, beat - tail) / .55
-            ctx.fillStyle = accent
-            ctx.globalAlpha = (1 - fade) * .25
-            ctx.fillRect(x, 0, lane, width)
-            const hitAge = beat >= tail ? beat - tail : beat - head
-            if (hitAge < .55) {
-              const progress = hitAge / .55
-              const ring = sprites.hits[ink][Math.round(progress * (HIT_SIZES - 1))]
-              const size = sprites.hitSize
-              ctx.globalAlpha = 1 - progress
-              ctx.drawImage(ring, x + (lane - size) / 2, line - size / 2, size, size)
-            }
-            ctx.globalAlpha = 1
+          const x = hit.lane * lane
+          ctx.fillStyle = accent
+          ctx.globalAlpha = (1 - fade) * .25
+          ctx.fillRect(x, 0, lane, width)
+          const hitAge = beat >= tail ? beat - tail : beat - head
+          if (hitAge < .55) {
+            const progress = hitAge / .55
+            const ring = sprites.hits[hit.red ? 1 : 0][Math.round(progress * (HIT_SIZES - 1))]
+            const size = sprites.hitSize
+            ctx.globalAlpha = 1 - progress
+            ctx.drawImage(ring, x + (lane - size) / 2, line - size / 2, size, size)
           }
+          ctx.globalAlpha = 1
         }
       }
       frame = requestAnimationFrame(draw)

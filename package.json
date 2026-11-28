@@ -32,6 +32,7 @@
     "fflate": "^0.8.3",
     "gifuct-js": "^2.1.2",
     "lucide-react": "^0.544.0",
+    "music-metadata": "^13.0.2",
     "radix-ui": "^1.6.7",
     "react": "^19.1.1",
     "react-day-picker": "^9.11.0",

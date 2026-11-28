@@ -1,5 +1,5 @@
 import { normalizeEffects, type ChartEffect } from './effects/scrollSpeed'
-import { emptyDifficultyTrack, libraryMetadata, managedLibraryMetadata, tiers, type DifficultyTrack } from './libraryMetadata'
+import { libraryMetadata } from './libraryMetadata'
 import { currentText } from '../../app/currentText'
 import { normalizeNoteAnimation, type NoteAnimation } from './effects/noteAnimation'
 
@@ -31,9 +31,20 @@ export interface BpmChange {
   bpm: number
 }
 
-export interface Chart {
+export interface ChartTrack {
+  difficultyName?: string
+  level?: string
+  notes: ChartNote[]
+  effects: ChartEffect[]
+  /** Recent AI batch IDs; restored together with notes when undoing. */
+  aiImportHistory: string[]
+}
+
+export interface Chart extends ChartTrack {
   library?: import('./libraryMetadata').LibraryMetadata
-  tracks?: Record<number, import('./libraryMetadata').DifficultyTrack>
+  /** The selected chart uses the top-level track fields for playback and editing. */
+  trackId?: number
+  tracks?: Record<number, ChartTrack>
   version: 1
   title: string
   artist: string
@@ -47,12 +58,8 @@ export interface Chart {
   coverName: string
   bpm: number
   bpmChanges: BpmChange[]
-  effects: ChartEffect[]
   offset: number
   duration: number
-  notes: ChartNote[]
-  /** Recent AI batch IDs; restored together with notes when undoing. */
-  aiImportHistory: string[]
   settings: ChartSettings
 }
 
@@ -78,9 +85,16 @@ export const DEFAULT_CHART: Chart = {
   settings: { editorZoom: 230, editorLaneWidthPercent: EDITOR_LANE_WIDTH.default },
 }
 
-export function normalizeChart(input: unknown): Chart {
-  if (!input || typeof input !== 'object') throw new Error(currentText('谱面文件格式无效', 'Invalid chart file format'))
-  const { animations, ...value } = input as Partial<Chart> & { animations?: unknown }
+function trackMetadata({ difficultyName, level }: TrackInput) {
+  const name = typeof difficultyName === 'string' ? difficultyName.trim().slice(0, 100) : ''
+  const grade = typeof level === 'string' ? level.trim().slice(0, 100) : ''
+  return { ...(name && { difficultyName: name }), ...(grade && { level: grade }) }
+}
+
+type TrackInput = Partial<ChartTrack> & { animations?: unknown }
+
+function normalizeTrack(value: TrackInput): ChartTrack {
+  const { animations } = value
   const legacyAnimations = new Map<string, unknown>()
   if (Array.isArray(animations)) {
     for (const animation of animations) {
@@ -103,6 +117,47 @@ export function normalizeChart(input: unknown): Chart {
     return { ...rest, lane: Math.round(note.lane), ...(red === true ? { red: true } : {}),
       ...(motion && { animation: motion }), ...(visualOnly === true ? { visualOnly } : {}), ...(disabled === true ? { disabled } : {}) }
   }) : []
+  return {
+    ...trackMetadata(value), notes, effects: normalizeEffects(value.effects),
+    aiImportHistory: Array.isArray(value.aiImportHistory) ? value.aiImportHistory.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(-200) : [],
+  }
+}
+
+const legacyNames = ['EASY', 'NORMAL', 'HARD', 'EXPERT']
+const validTrackId = (id: number) => Number.isInteger(id) && id > 0 && id <= 0xfffffffe
+
+export function normalizeChart(input: unknown): Chart {
+  if (!input || typeof input !== 'object') throw new Error(currentText('谱面文件格式无效', 'Invalid chart file format'))
+  const { tracks: rawTracks, trackId: rawId, library, difficultyName, level, animations, ...value } = input as Partial<Chart> & {
+    animations?: unknown
+    library?: { levels?: unknown[]; tier?: unknown }
+  }
+  const legacy = rawId === undefined && (Array.isArray(library?.levels) || Object.hasOwn(rawTracks ?? {}, '0'))
+  const levels = legacyNames.map((_, index) => Math.max(0, Math.min(99, Math.round(Number(library?.levels?.[index]) || 0))))
+  const previousIndex = Number(library?.tier)
+  const firstLevel = levels.findIndex(Boolean)
+  const legacyIndex = Number.isInteger(previousIndex) && levels[previousIndex] ? previousIndex : (firstLevel < 0 ? 1 : firstLevel)
+  const trackId = legacy ? legacyIndex + 1 : validTrackId(rawId ?? 0) ? rawId! : 1
+  const legacyMetadata = (track: ChartTrack, index: number) => {
+    if (!track.notes.length && !track.effects.length && !track.aiImportHistory.length && levels[index] <= 1) return {}
+    return { difficultyName: legacyNames[index], ...(levels[index] > 0 && { level: String(levels[index]) }) }
+  }
+  const active = normalizeTrack({ ...value, difficultyName, level, animations })
+  const tracks: Record<number, ChartTrack> = {}
+  for (const [key, track] of Object.entries(rawTracks ?? {})) {
+    const index = Number(key)
+    const id = legacy ? index + 1 : index
+    if (String(index) !== key || !validTrackId(id) || id === trackId || (legacy && id > legacyNames.length) || !track || typeof track !== 'object') continue
+    const normalized = normalizeTrack(track)
+    const metadata = legacy ? legacyMetadata(normalized, index) : {}
+    if (!legacy || Object.keys(metadata).length) tracks[id] = { ...normalized, ...metadata }
+  }
+  if (legacy) levels.forEach((level, index) => {
+    const id = index + 1
+    if (id !== trackId && level > 1 && !tracks[id]) {
+      tracks[id] = { notes: [], effects: [], aiImportHistory: [], difficultyName: legacyNames[index], level: String(level) }
+    }
+  })
   const settings: Partial<ChartSettings> = value.settings && typeof value.settings === 'object' ? value.settings : {}
   const laneWidth = settings.editorLaneWidthPercent
   const bpmChanges = Array.isArray(value.bpmChanges)
@@ -116,16 +171,11 @@ export function normalizeChart(input: unknown): Chart {
     : []
   return {
     ...DEFAULT_CHART, ...value, version: 1,
-    ...(value.library ? { library: libraryMetadata(value.library) } : {}),
-    ...(value.tracks ? { tracks: Object.fromEntries(tiers.flatMap((_, i) => {
-      const track = value.tracks?.[i]
-      if (!track || typeof track !== 'object') return []
-      const { animations, ...fields } = track as DifficultyTrack & { animations?: unknown }
-      const { notes, effects, aiImportHistory } = normalizeChart({
-        notes: fields.notes, effects: fields.effects, animations, aiImportHistory: fields.aiImportHistory,
-      })
-      return [[i, { notes, effects, aiImportHistory } satisfies DifficultyTrack]]
-    })) } : {}),
+    ...(library && { library: libraryMetadata(library) }),
+    trackId,
+    ...(Object.keys(tracks).length > 0 && { tracks }),
+    ...active,
+    ...(legacy && legacyMetadata(active, legacyIndex)),
     title: typeof value.title === 'string' ? value.title : DEFAULT_CHART.title,
     artist: typeof value.artist === 'string' ? value.artist : '',
     audioPath: typeof value.audioPath === 'string' ? value.audioPath : '',
@@ -138,11 +188,8 @@ export function normalizeChart(input: unknown): Chart {
     coverName: typeof value.coverName === 'string' ? value.coverName : '',
     bpm: Number.isFinite(value.bpm) && value.bpm! >= 20 && value.bpm! <= 400 ? value.bpm! : DEFAULT_CHART.bpm,
     bpmChanges,
-    effects: normalizeEffects(value.effects),
     offset: Number.isFinite(value.offset) ? value.offset! : 0,
     duration: Number.isFinite(value.duration) && value.duration! > 0 ? value.duration! : DEFAULT_CHART.duration,
-    notes,
-    aiImportHistory: Array.isArray(value.aiImportHistory) ? value.aiImportHistory.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(-200) : [],
     settings: {
       editorZoom: Number.isFinite(settings.editorZoom) ? Math.max(90, Math.min(1320, settings.editorZoom!)) : DEFAULT_CHART.settings.editorZoom,
       editorLaneWidthPercent: typeof laneWidth === 'number' && Number.isFinite(laneWidth)
@@ -154,8 +201,5 @@ export function normalizeChart(input: unknown): Chart {
 
 export function normalizeManagedChart(input: unknown): Chart {
   const chart = normalizeChart(input)
-  const library = managedLibraryMetadata(chart.library)
-  const tracks = Object.fromEntries(tiers.flatMap((_, tier) =>
-    tier === library.tier ? [] : [[tier, chart.tracks?.[tier] ?? emptyDifficultyTrack()]]))
-  return { ...chart, library, tracks }
+  return { ...chart, library: libraryMetadata(chart.library) }
 }

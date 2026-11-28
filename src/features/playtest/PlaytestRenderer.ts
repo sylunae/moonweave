@@ -1,9 +1,9 @@
 import { defaultThemePalettes } from '@/app/theme'
-import { beatAtTime, beatLinesInRange } from '@/features/chart/tempoMap'
+import { beatAtTime } from '@/features/chart/tempoMap'
 import { motionValue, type NoteAnimation } from '@/features/chart/effects/noteAnimation'
-import { MotionGeometry } from './noteMotion'
+import { groupNoteMotion, MotionGeometry } from './noteMotion'
 import type { ChartEffect } from '@/features/chart/effects/scrollSpeed'
-import { createSpeedGeometry, type VisualNote } from './speedGeometry'
+import { createSpeedBeatPositions, createSpeedGeometry, type VisualNote } from './speedGeometry'
 import type { BpmChange, ChartNote } from '@/features/chart/types'
 import { getPlaytestTrackScale, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, normalizeLaneTilt, TRACK_TOP_SCALE_RANGE, type PlaytestTrackLayout } from './playtestGeometry'
 import { NOTE_APPEARANCE, NOTE_GLOW_PADDING } from './noteAppearance'
@@ -405,28 +405,13 @@ export class PlaytestRenderer {
     this.redColor = [(color >> 16 & 255) / 255, (color >> 8 & 255) / 255, (color & 255) / 255, 1]
     this.renderScale = Math.max(0.72, Math.min(1, options.initialRenderScale ?? 1))
     this.notes = [...options.notes].sort((a, b) => a.time - b.time)
-    // Identical approach curves can share one visibility index while each note keeps its own properties.
-    const batches = new Map<string, { animation: NoteAnimation; notes: ChartNote[] }>()
-    const ordinary = this.notes.filter(note => {
-      if (!note.animation) return true
-      const { speed, keys } = note.animation
-      const signature = JSON.stringify([speed, keys.speed, keys.offset, keys.opacity])
-      let batch = batches.get(signature)
-      if (!batch) batches.set(signature, batch = { animation: note.animation, notes: [] })
-      batch.notes.push(note)
-      return false
-    })
-    this.geometry = createSpeedGeometry(ordinary, options.effects)
-    for (const { animation, notes } of batches.values()) {
+    this.geometry = createSpeedGeometry(this.notes.filter(note => !note.animation), options.effects)
+    for (const { animation, notes } of groupNoteMotion(this.notes.filter(note => note.animation))) {
       const geometry = new MotionGeometry(animation, notes, this.geometry.map, options)
       this.motionBatches.push(geometry)
       for (const { id } of notes) this.motionByNote.set(id, geometry)
     }
-    this.beatPositions = []
-    for (const line of beatLinesInRange(options, 0, options.duration, 1)) {
-      const position = this.geometry.map.positionAt(line.time)
-      if (this.beatPositions.at(-1) !== position) this.beatPositions.push(position)
-    }
+    this.beatPositions = createSpeedBeatPositions(options, this.geometry.map)
     this.noteProgram = compileProgram(gl, NOTE_VERTEX, NOTE_FRAGMENT, ['uTime', 'uRealTime', 'uHorizon', 'uTilt', 'uTrackWidth', 'uViewportSize', 'uColors', 'uRedColor'])
     this.trackProgram = compileProgram(gl, TRACK_VERTEX, TRACK_FRAGMENT, ['uTilt', 'uTrackWidth', 'uTrackGeometry', 'uColor', 'uBeatWindow'])
     this.glowProgram = compileProgram(gl, GLOW_VERTEX, GLOW_FRAGMENT, ['uTrackWidth', 'uColor'])

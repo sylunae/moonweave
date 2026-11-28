@@ -92,7 +92,7 @@ it('imports ZIP and JSON charts without the secure-context randomUUID API', asyn
   }
 })
 
-it('requires creation audio and shares song info while keeping four distinct difficulty tracks', async () => {
+it('shares song audio and tempo across any number of independently named charts', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   vi.stubGlobal('URL', class extends URL {
@@ -105,7 +105,7 @@ it('requires creation audio and shares song info while keeping four distinct dif
   try {
     await act(async () => root.render(<ChartProvider><Harness /></ChartProvider>))
     dependencies.writeWebChart.mockClear()
-    const initial = normalizeChart({ title: 'Four tracks' })
+    const initial = normalizeChart({ title: 'Song' })
     expect(await context.createChart(initial, {})).toBeNull()
     expect(dependencies.writeWebChart).not.toHaveBeenCalled()
 
@@ -113,36 +113,50 @@ it('requires creation audio and shares song info while keeping four distinct dif
     const cover = new File(['cover'], 'cover.png', { type: 'image/png' })
     let id = ''
     await act(async () => { id = (await context.createChart(initial, { audio, cover }))! })
-    expect(context.chart.library).toMatchObject({ status: 'draft', levels: [1, 1, 1, 1], tier: 1 })
-    expect(Object.keys(context.chart.tracks!)).toEqual(['0', '2', '3'])
+    expect(context.chart.library).toMatchObject({ status: 'draft' })
+    expect(context.chart.tracks).toBeUndefined()
     expect(dependencies.writeWebChart).toHaveBeenLastCalledWith(id, expect.objectContaining({ audioName: 'song.ogg', coverName: 'cover.png' }), { audio, cover })
 
-    for (const tier of [0, 1, 2, 3]) {
-      await act(async () => { await context.selectChart(id, tier) })
+    const trackIds = [1, 2, 3, 4, 5]
+    for (const trackId of trackIds) {
+      if (trackId !== 1) await act(async () => { expect(await context.addChartTrack(id)).toBe(trackId) })
       expect(context.chart.notes).toEqual([])
-      await act(async () => context.commitNotes([{ id: String(tier), kind: 'note', lane: tier, time: 2000 }]))
+      expect(context.chart.difficultyName).toBeUndefined()
+      expect(context.chart.level).toBeUndefined()
+      await act(async () => context.commitNotes([{ id: String(trackId), kind: 'note', lane: 0, time: 2000 }]))
     }
     await act(async () => {
       const chart = retimeInitialBpm(context.chart, 240)
-      await context.saveChartInfo(id, { ...chart, title: 'Renamed', library: { ...chart.library!, levels: [2, 4, 6, 8] } }, {})
+      await context.saveChartInfo(id, { ...chart, title: 'Renamed', difficultyName: 'Encore', level: '15+' }, {})
     })
-    for (const tier of [0, 1, 2, 3]) {
-      await act(async () => { await context.selectChart(id, tier) })
+    for (const trackId of trackIds) {
+      await act(async () => { await context.selectChart(id, trackId) })
       expect(context.chart).toMatchObject({
         title: 'Renamed', bpm: 240, audioName: 'song.ogg', coverName: 'cover.png',
-        library: { tier, levels: [2, 4, 6, 8] },
-        notes: [{ id: String(tier), lane: tier, time: 1000 }],
+        trackId,
+        notes: [{ id: String(trackId), lane: 0, time: 1000 }],
       })
+      expect(context.chart.difficultyName).toBe(trackId === 5 ? 'Encore' : undefined)
     }
-    const normalNotes = context.chart.tracks![1].notes
-    expect(await context.importNotes(normalNotes, id, 2)).toBe('stale')
-    await act(async () => { expect(await context.importNotes(normalNotes, id, 3)).toBe('saved') })
-    expect(context.chart.notes).toEqual(normalNotes)
-    expect(context.chart.tracks?.[1].notes).toEqual(normalNotes)
+    const firstNotes = context.chart.tracks![1].notes
+    expect(await context.importNotes(firstNotes, id, 2)).toBe('stale')
+    await act(async () => { expect(await context.importNotes(firstNotes, id, 5)).toBe('saved') })
+    expect(context.chart.notes).toEqual(firstNotes)
+    expect(context.chart.tracks?.[1].notes).toEqual(firstNotes)
     expect(context.chart).toMatchObject({ title: 'Renamed', bpm: 240, audioName: 'song.ogg', coverName: 'cover.png' })
-    expect(dependencies.writeWebChart).toHaveBeenLastCalledWith(id, expect.objectContaining({ notes: normalNotes }), expect.anything())
+    expect(dependencies.writeWebChart).toHaveBeenLastCalledWith(id, expect.objectContaining({ notes: firstNotes }), expect.anything())
     await act(async () => context.undo())
-    expect(context.chart.notes).toEqual([{ id: '3', kind: 'note', lane: 3, time: 1000 }])
+    expect(context.chart.notes).toEqual([{ id: '5', kind: 'note', lane: 0, time: 1000 }])
+    await act(async () => { expect(await context.deleteChartTrack(id, 5)).toBe(true) })
+    expect(context.chart.trackId).toBe(1)
+    expect(context.chart.audioName).toBe('song.ogg')
+    expect(context.chart.tracks?.[5]).toBeUndefined()
+    await act(async () => {
+      const added = await Promise.all([context.addChartTrack(id), context.addChartTrack(id)])
+      expect(new Set(added).size).toBe(2)
+      expect(added).not.toContain(null)
+    })
+    expect(Object.keys(context.chart.tracks!)).toHaveLength(5)
   } finally {
     await act(async () => root.unmount())
     pause.mockRestore()

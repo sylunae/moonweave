@@ -1,7 +1,7 @@
 import { app, ipcMain, type WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { createWriteStream } from 'node:fs'
-import { mkdtemp, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
+import { mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -63,13 +63,13 @@ async function downloadCover(video: string, target: string, signal: AbortSignal)
         },
       })
       await pipeline(Readable.fromWeb(response.body as never), limit, createWriteStream(target, { flags: 'wx' }), { signal: timeout })
-      if (size > 0) return new Uint8Array(await readFile(target))
+      if (size > 0) return true
     } catch {
       signal.throwIfAborted()
     }
     await rm(target, { force: true })
   }
-  return undefined
+  return false
 }
 
 function metadataText(value: unknown) {
@@ -144,7 +144,7 @@ async function download(owner: WebContents, id: unknown, url: unknown): Promise<
     job.media = { audio, cover: cover ? coverPath : undefined }
     staged.set(owner, job)
     if (previous) void discardDirectory(previous)
-    return { ok: true, media: { title, artist, duration: Math.round(duration * 1000), audioName, cover } }
+    return { ok: true, media: { title, artist, duration: Math.round(duration * 1000) } }
   } catch {
     return { ok: false, reason: 'failed' }
   } finally {

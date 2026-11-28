@@ -1,7 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
 import { useI18n } from '@/app/i18n'
 import type { ChartLibraryItem } from '@/shared/electron'
-import { tiers } from './libraryMetadata'
 import type { Chart } from './types'
 
 export const clockTime = (ms: number) => Math.floor(ms / 60000) + ':' + String(Math.floor(ms / 1000) % 60).padStart(2,'0')
@@ -17,12 +16,12 @@ export function highlight(value: string, query: string) {
   const index = value.toLowerCase().indexOf(query.toLowerCase())
   return query && index >= 0 ? <>{value.slice(0,index)}<mark>{value.slice(index,index+query.length)}</mark>{value.slice(index+query.length)}</> : value
 }
-export function ChartCard({ item, index, distance, tier, query, status, onSelect, onOpen }: { item: ChartLibraryItem; index: number; distance: number; tier: number; query: string; status: string; onSelect(): void; onOpen(): void }) {
+export function ChartCard({ item, index, distance, query, status, onSelect, onOpen }: { item: ChartLibraryItem; index: number; distance: number; query: string; status: string; onSelect(): void; onOpen(): void }) {
   const { text, locale } = useI18n()
-  return <button className="record-row" role="option" aria-selected={distance === 0} tabIndex={distance === 0 ? 0 : -1} data-id={item.id} style={{ '--level-color': ['var(--success)','var(--accent-deep)','var(--warning)','var(--danger)'][tier], '--shift': (distance === 0 ? 22 : Math.max(-2,14 - Math.sqrt(distance)*8)) + 'px' } as CSSProperties} onClick={onSelect} onDoubleClick={onOpen}>
+  return <button className="record-row" role="option" aria-selected={distance === 0} tabIndex={distance === 0 ? 0 : -1} data-id={item.id} style={{ '--shift': (distance === 0 ? 22 : Math.max(-2,14 - Math.sqrt(distance)*8)) + 'px' } as CSSProperties} onClick={onSelect} onDoubleClick={onOpen}>
     <span className="record-inner"><span className="record-index">{String(index + 1).padStart(2,'0')}</span><ChartCover item={item} />
-    <span className="record-copy"><strong>{highlight(item.title || text('未命名谱面','Untitled'),query)}</strong><span><em className={'record-status '+item.library.status}>{status}</em>{highlight(item.artist || text('未知艺术家','Unknown artist'),query)}<span className="record-dots" aria-hidden>{item.library.levels.map((level,i) => level ? <i key={i} data-tier={i} /> : null)}</span><small className="record-notes">{item.noteCount} NOTES</small></span></span>
-    <span className="record-level"><b>{item.library.levels[tier] || '—'}</b><small>{new Date(item.updatedAt).toLocaleDateString(locale,{month:'2-digit',day:'2-digit'})}</small></span></span>
+    <span className="record-copy"><strong>{highlight(item.title || text('未命名谱面','Untitled'),query)}</strong><span><em className={'record-status '+item.library.status}>{status}</em>{highlight(item.artist || text('未知艺术家','Unknown artist'),query)}<small className="record-notes">{item.noteCount} NOTES</small></span></span>
+    <small className="record-date">{new Date(item.updatedAt).toLocaleDateString(locale,{month:'2-digit',day:'2-digit'})}</small></span>
   </button>
 }
 const formatCount = (value: number) => String(Math.round(value))
@@ -83,7 +82,7 @@ export function noteDensityBins(chart?: Pick<Chart, 'duration' | 'notes'>) {
   return counts
 }
 
-export function DensityGraph({ chart, tier, onPreview, playhead }: { chart?: Chart; tier: number; playhead?: RefObject<HTMLSpanElement | null>; onPreview?(fraction: number): void }) {
+export function DensityGraph({ chart, onPreview, playhead }: { chart?: Chart; playhead?: RefObject<HTMLSpanElement | null>; onPreview?(fraction: number): void }) {
   const { text } = useI18n()
   const [hover, setHover] = useState<number | null>(null)
   const bins = useMemo(() => noteDensityBins(chart), [chart])
@@ -93,7 +92,7 @@ export function DensityGraph({ chart, tier, onPreview, playhead }: { chart?: Cha
     hover === null ? '0:00 – ' + clockTime(duration) :
     clockTime(duration * hover / bucketCount) + ' – ' + clockTime(duration * (hover + 1) / bucketCount) + ' · ' + bins[hover] + ' ' + text('个音符', 'notes')
   return <figure className="density-graph" aria-busy={!chart}>
-    <figcaption><span>{tiers[tier]} · {text('物量密度', 'Note density')}</span><span>{caption}</span></figcaption>
+    <figcaption><span>{text('物量密度', 'Note density')}</span><span>{caption}</span></figcaption>
     <button type="button" className="library-density-bars" disabled={!chart} aria-label={text('从物量图位置试听', 'Preview from density graph')} onPointerMove={event => {
       const bounds = event.currentTarget.getBoundingClientRect()
       const index = Math.floor((event.clientX - bounds.left) * bucketCount / bounds.width)

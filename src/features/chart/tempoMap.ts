@@ -155,6 +155,6 @@ export function retimeInitialBpm(chart: Chart, bpm: number): Chart {
   return {
     ...next,
     ...retimeTrack(chart),
-    ...(chart.tracks && { tracks: Object.fromEntries(Object.entries(chart.tracks).map(([tier, track]) => [tier, retimeTrack(track)])) }),
+    ...(chart.tracks && { tracks: Object.fromEntries(Object.entries(chart.tracks).map(([id, track]) => [id, { ...track, ...retimeTrack(track) }])) }),
   }
 }

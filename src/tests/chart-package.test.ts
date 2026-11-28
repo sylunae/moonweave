@@ -51,7 +51,7 @@ describe('Moonweave chart packages', () => {
     await expect(readChartPackage(zipSync({ 'manifest.json': manifest, 'chart.json': chart }))).rejects.toThrow('谱面包缺少 audio 资源')
   })
 
-  it('reads active and inactive difficulty notes from native JSON and packages including media', async () => {
+  it('reads active and inactive chart notes from native JSON and packages including media', async () => {
     const hold = { id: 'normal', time: 3000, endTime: 5000, lane: 1, kind: 'hold', red: true }
     const tap = { id: 'hard', time: 8000, lane: 3, kind: 'note' }
     const chart = normalizeChart({ library: { levels: [0, 4, 8, 0], tier: 2 }, notes: [tap], tracks: { 1: { notes: [hold] } } })
@@ -64,8 +64,8 @@ describe('Moonweave chart packages', () => {
     for (const file of files) {
       const source = await readNoteSource(file)
       expect(source.notes).toEqual([tap])
-      expect(source.tracks?.[1].notes).toEqual([hold])
-      expect(noteImportIssue(source.tracks![1].notes, 4500)).toBe('duration')
+      expect(source.tracks?.[2]).toMatchObject({ notes: [hold], difficultyName: 'NORMAL', level: '4' })
+      expect(noteImportIssue(source.tracks![2].notes, 4500)).toBe('duration')
       expect(noteImportIssue([...source.notes, ...source.notes], 10000)).toBe('duplicate')
     }
   })

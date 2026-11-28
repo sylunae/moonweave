@@ -1,5 +1,4 @@
-import type { Chart } from './types'
-import type { DifficultyTrack } from './libraryMetadata'
+import type { Chart, ChartTrack } from './types'
 
 export type EditSnapshot = Pick<Chart, 'notes' | 'bpm' | 'bpmChanges' | 'effects' | 'offset' | 'aiImportHistory' | 'tracks'>
 export const editSnapshot = ({ notes, bpm, bpmChanges, effects, offset, aiImportHistory, tracks }: Chart): EditSnapshot => ({
@@ -11,7 +10,7 @@ export function shiftChartOffset(chart: Chart, offset: number): Chart {
   const delta = offset - chart.offset
   if (!delta) return chart
   const beforeStart = ({ time, endTime = time }: { time: number; endTime?: number }) => time + delta < 0 || endTime + delta < 0
-  const shiftTrack = ({ notes, effects, aiImportHistory }: DifficultyTrack): DifficultyTrack => {
+  const shiftTrack = ({ notes, effects, aiImportHistory }: ChartTrack): ChartTrack => {
     if (notes.some(beforeStart) || effects.some(beforeStart)) throw new Error('Offset would move chart events before zero')
     return {
       aiImportHistory,
@@ -23,6 +22,6 @@ export function shiftChartOffset(chart: Chart, offset: number): Chart {
   return { ...chart, offset,
     ...shiftTrack(chart),
     bpmChanges: chart.bpmChanges.map((c) => ({ ...c, time: c.time + delta })),
-    ...(chart.tracks && { tracks: Object.fromEntries(Object.entries(chart.tracks).map(([tier, track]) => [tier, shiftTrack(track)])) }),
+    ...(chart.tracks && { tracks: Object.fromEntries(Object.entries(chart.tracks).map(([id, track]) => [id, { ...track, ...shiftTrack(track) }])) }),
   }
 }

@@ -1,4 +1,4 @@
-import { motionValue, type NoteAnimation } from '../chart/effects/noteAnimation'
+import { defaultNoteAnimation, motionValue, type NoteAnimation } from '../chart/effects/noteAnimation'
 import type { ScrollSpeedMap } from '../chart/effects/scrollSpeed'
 import { beatAtTime, timeAtBeat, type TempoSource } from '../chart/tempoMap'
 import { createEditorNoteIndex, visibleEditorNotes } from '../chart/editorTimeline'
@@ -63,6 +63,20 @@ function upperBound(values: number[], at: number) {
     else high = mid
   }
   return low
+}
+
+/** Identical approach curves share a visibility index, regardless of hit animation. */
+export function groupNoteMotion(notes: ChartNote[]) {
+  const batches = new Map<string, { animation: NoteAnimation; notes: ChartNote[] }>()
+  for (const note of notes) {
+    const animation = note.animation ?? defaultNoteAnimation
+    const { speed, keys } = animation
+    const signature = JSON.stringify([speed, keys.speed, keys.offset, keys.opacity])
+    let batch = batches.get(signature)
+    if (!batch) batches.set(signature, batch = { animation, notes: [] })
+    batch.notes.push(note)
+  }
+  return batches.values()
 }
 
 export class MotionGeometry {

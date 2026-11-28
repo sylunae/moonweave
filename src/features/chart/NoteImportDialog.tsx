@@ -7,14 +7,14 @@ import { GameSelect } from '@/components/ui/game-select'
 import { noteImportTitle } from '@/config/app'
 import { useChart } from './ChartProvider'
 import { chartPackageAccept } from './chartPackage'
-import { libraryMetadata, tiers } from './libraryMetadata'
+import { activeTrackId, chartTrackLabel, chartTracks } from './chartTracks'
 import { noteImportIssue, readNoteSource } from './noteImport'
 import type { Chart } from './types'
 
 export default function NoteImportDialog({ onClose, onApplied }: { onClose(): void; onApplied(): void }) {
   const { text } = useI18n()
   const { chart, activeChartId, importNotes, showToast } = useChart()
-  const targetTier = libraryMetadata(chart.library).tier
+  const targetId = activeTrackId(chart)
   const [file, setFile] = useState<{ name: string; chart: Chart } | null>(null)
   const [selection, setSelection] = useState<number>()
   const [error, setError] = useState('')
@@ -27,14 +27,11 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
   }, [])
 
   const source = file?.chart ?? chart
-  const meta = libraryMetadata(source.library)
-  const sources = tiers.flatMap((name, tier) => {
-    if (!meta.levels[tier] || (!file && tier === targetTier)) return []
-    const notes = tier === meta.tier ? source.notes : source.tracks?.[tier]?.notes ?? []
-    return [{ tier, name, notes }]
-  })
-  const selected = sources.find(option => option.tier === selection)
-    ?? sources.find(option => option.tier === (file ? meta.tier : 1) && option.notes.length > 0)
+  const sources = chartTracks(source)
+    .map(([id, track], index) => ({ id, name: chartTrackLabel(track, text(`谱面 ${index + 1}`, `Chart ${index + 1}`)), notes: track.notes }))
+    .filter(option => file || option.id !== targetId)
+  const selected = sources.find(option => option.id === selection)
+    ?? sources.find(option => option.id === activeTrackId(source) && option.notes.length > 0)
     ?? sources.find(option => option.notes.length > 0)
     ?? sources[0]
   const notes = selected?.notes
@@ -42,7 +39,7 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
   const issueText = (code: 'duration' | 'duplicate' | 'stale') => ({
     duration: text('有音符超出当前谱面的时长。', 'Some notes fall outside the current chart duration.'),
     duplicate: text('来源含有缺失或重复的音符 ID。', 'The source has missing or duplicate note IDs.'),
-    stale: text('目标难度已变化，请重新打开导入。', 'The target difficulty changed. Reopen the import dialog.'),
+    stale: text('目标谱面已变化，请重新打开导入。', 'The target chart changed. Reopen the import dialog.'),
   }[code])
 
   const load = async (selectedFile: File) => {
@@ -65,7 +62,7 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
     if (busy || error || !notes?.length || issue) return
     setBusy(true)
     try {
-      const result = await importNotes(notes, activeChartId, targetTier)
+      const result = await importNotes(notes, activeChartId, targetId)
       if (!mounted.current) return
       if (result === 'saved' || result === 'unsaved') {
         onApplied()
@@ -79,13 +76,13 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose() }}>
     <DialogContent showCloseButton={!busy}>
       <DialogHeader>
-        <DialogTitle>{text(noteImportTitle.zh, noteImportTitle.en)} · {tiers[targetTier]}</DialogTitle>
-        <DialogDescription>{text('导入将替换当前难度的音符，保留原有时间位置。', 'Import replaces the current difficulty’s notes using their original timestamps.')}</DialogDescription>
+        <DialogTitle>{text(noteImportTitle.zh, noteImportTitle.en)}</DialogTitle>
+        <DialogDescription>{text('导入将替换当前谱面的音符，保留原有时间位置。', 'Import replaces the current chart’s notes using their original timestamps.')}</DialogDescription>
       </DialogHeader>
       <div className="flex flex-col gap-3 text-sm">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" disabled={busy} onClick={() => input.current?.click()}><FileUp />{text('选择谱面文件', 'Choose chart file')}</Button>
-          {(file || error) && <Button variant="ghost" disabled={busy} onClick={() => { setFile(null); setSelection(undefined); setError('') }}>{text('使用本谱面', 'Use this chart')}</Button>}
+          {(file || error) && <Button variant="ghost" disabled={busy} onClick={() => { setFile(null); setSelection(undefined); setError('') }}>{text('使用同曲谱面', 'Use charts from this song')}</Button>}
           <input ref={input} type="file" accept={`${chartPackageAccept},.json`} hidden onChange={event => {
             const selectedFile = event.currentTarget.files?.[0]
             event.currentTarget.value = ''
@@ -93,11 +90,11 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
           }} />
         </div>
         {file && <p className="break-all">{file.name}</p>}
-        {selected ? <GameSelect label={text('来源难度', 'Source difficulty')} disabled={busy} value={String(selected.tier)}
-          options={sources.map(option => [String(option.tier), `${option.name} · ${text(`${option.notes.length} 个音符`, `${option.notes.length} notes`)}`])}
+        {selected ? <GameSelect label={text('来源谱面', 'Source chart')} disabled={busy} value={String(selected.id)}
+          options={sources.map(option => [String(option.id), `${option.name} · ${text(`${option.notes.length} 个音符`, `${option.notes.length} notes`)}`])}
           onValueChange={value => { setSelection(Number(value)); setError('') }} />
-          : <p>{text('本谱面暂无其他难度。', 'This chart has no other difficulties.')}</p>}
-        {selected && !notes?.length && <p>{text('所选难度没有音符。', 'The selected difficulty has no notes.')}</p>}
+          : <p>{text('这首曲子暂无其他谱面。', 'This song has no other charts.')}</p>}
+        {selected && !notes?.length && <p>{text('所选谱面没有音符。', 'The selected chart has no notes.')}</p>}
         {(error || issue) && <p role="alert" className="text-destructive">{error || (issue && issueText(issue))}</p>}
       </div>
       <DialogFooter>

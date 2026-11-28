@@ -8,7 +8,7 @@ const motes = Array.from({ length: 26 }, (_, i) => ({
   '--size': (2 + i % 3) + 'px',
 } as CSSProperties))
 
-export const LibraryAtmosphere = memo(function LibraryAtmosphere({ selection }: { selection: string }) {
+export const LibraryAtmosphere = memo(function LibraryAtmosphere() {
   const stage = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const layer = stage.current
@@ -41,7 +41,6 @@ export const LibraryAtmosphere = memo(function LibraryAtmosphere({ selection }: 
   }, [])
   return <div ref={stage} className="library-atmosphere" aria-hidden="true">
     <div className="stage-aura" />
-    <div key={selection} className="stage-selection-flash" />
     <div className="stage-horizon"><div className="stage-rails" /></div>
     <div className="stage-dust">{motes.map((style, i) => <i key={i} style={style} />)}</div>
   </div>

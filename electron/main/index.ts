@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto'
-import { libraryMetadata, managedLibraryMetadata, totalNotes } from '../../src/features/chart/libraryMetadata'
+import { libraryMetadata } from '../../src/features/chart/libraryMetadata'
+import { totalNotes } from '../../src/features/chart/chartTracks'
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron'
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SYSTEM_LANGUAGES_ARG, type ChartLibraryItem, type ManagedChart, type TitlebarTheme } from '../../src/shared/electron'
 import { defaultThemePalettes } from '../../src/app/theme'
+import { embeddedCoverExtension } from '../../src/shared/embeddedCover'
 import { chartPackageExtensions, createChartPackage, isChartPackageFile, readChartPackage } from '../../src/features/chart/chartPackage'
 import { normalizeChart, normalizeManagedChart } from '../../src/features/chart/types'
 import { readAnalysisAudio } from './analysisAudio'
@@ -40,9 +42,8 @@ function parseStoredChart(id: string): StoredChart | null {
   } catch { return null }
 }
 
-function summaryOf(record: StoredChart): ChartLibraryItem {
+function summaryOf(record: StoredChart, normalized = normalizeManagedChart(record.chart)): ChartLibraryItem {
   const chart = record.chart
-  const library = managedLibraryMetadata(chart.library)
   const coverPath = typeof chart.coverPath === 'string' ? chart.coverPath : ''
   const resolvedCover = coverPath ? path.join(coverDirectory(), path.basename(coverPath)) : ''
   return {
@@ -50,8 +51,8 @@ function summaryOf(record: StoredChart): ChartLibraryItem {
     title: typeof chart.title === 'string' ? chart.title : 'Untitled constellation',
     artist: typeof chart.artist === 'string' ? chart.artist : '',
     audioName: typeof chart.audioName === 'string' ? chart.audioName : '',
-    library,
-    noteCount: totalNotes(chart.notes, chart.tracks, library.levels, library.tier),
+    library: libraryMetadata(normalized.library),
+    noteCount: totalNotes(normalized),
     updatedAt: record.updatedAt,
     coverUrl: resolvedCover && existsSync(resolvedCover) ? coverUrlFor(record.id, coverPath, statSync(resolvedCover).mtimeMs) : '',
   }
@@ -74,7 +75,7 @@ function managedChart(record: StoredChart): ManagedChart {
 
 function writeStoredChart(id: string, chart: Record<string, unknown>) {
   ensureLibrary()
-  const record: StoredChart = { id, chart: { ...normalizeChart(chart) }, updatedAt: Date.now() }
+  const record = { id, chart: { ...normalizeChart(chart) }, updatedAt: Date.now() }
   const target = chartFile(id)
   const temporary = `${target}.${process.pid}.tmp`
   writeFileSync(temporary, JSON.stringify(record, null, 2), 'utf8')
@@ -116,6 +117,17 @@ function writeChartInfo(id: string, chart: Record<string, unknown>, media: Recor
           next.backgroundType = ''
           next.backgroundVideoStartTime = 0
         }
+        continue
+      }
+      if (pathKey === 'coverPath' && source instanceof Uint8Array) {
+        const extension = embeddedCoverExtension(source)
+        if (!extension) throw new Error('封面格式不受支持 / Unsupported cover format')
+        const name = `${id}.${randomUUID()}.${extension}`
+        const target = path.join(directory, name)
+        staged.push(target)
+        writeFileSync(target, source, { flag: 'wx' })
+        next[pathKey] = name
+        next[nameKey] = `cover.${extension}`
         continue
       }
       if (typeof source !== 'string' || !path.isAbsolute(source)) throw new Error('媒体文件无效 / Invalid media file')
@@ -294,7 +306,7 @@ function registerIpc(): void {
     ensureLibrary()
     return readdirSync(chartsDirectory()).filter((name) => name.endsWith('.json'))
       .map((name) => parseStoredChart(name.slice(0, -5))).filter((value): value is StoredChart => Boolean(value))
-      .map(summaryOf).sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(record => summaryOf(record)).sort((a, b) => b.updatedAt - a.updatedAt)
   })
   ipcMain.handle('library:read', (_event, id: unknown) => {
     if (!validId(id)) return null
@@ -303,7 +315,8 @@ function registerIpc(): void {
   })
   ipcMain.handle('library:write', (_event, id: unknown, chart: unknown) => {
     if (!validId(id) || !chart || typeof chart !== 'object') throw new Error('谱面数据无效')
-    return summaryOf(writeStoredChart(id, chart as Record<string, unknown>))
+    const saved = writeStoredChart(id, chart as Record<string, unknown>)
+    return summaryOf(saved, saved.chart)
   })
   ipcMain.handle('library:write-info', (event, id: unknown, chart: unknown, media: unknown) => {
     if (!validId(id) || !chart || typeof chart !== 'object' || Array.isArray(chart) || !media || typeof media !== 'object' || Array.isArray(media)) {
@@ -324,7 +337,7 @@ function registerIpc(): void {
     const record = validId(source) && parseStoredChart(source)
     if (!record) throw new Error('Chart not found')
     const id = randomUUID()
-    const chart = { ...record.chart }
+    const chart: Record<string, unknown> = { ...normalizeManagedChart(record.chart) }
     const copied: string[] = []
     try {
       for (const [key, directory] of [['audioPath', audioDirectory()], ['backgroundPath', backgroundDirectory()], ['coverPath', coverDirectory()]]) {
@@ -339,7 +352,8 @@ function registerIpc(): void {
       }
       chart.title = String(chart.title ?? '') + ' (Copy)'
       chart.library = { ...libraryMetadata(chart.library), status: 'draft' }
-      return summaryOf(writeStoredChart(id, { ...normalizeManagedChart(chart) }))
+      const saved = writeStoredChart(id, chart)
+      return summaryOf(saved, saved.chart)
     } catch (error) {
       for (const file of copied) if (existsSync(file)) unlinkSync(file)
       throw error

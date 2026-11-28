@@ -22,8 +22,8 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { BackgroundVideoPreview } from '@/features/chart/BackgroundVideoPreview'
 import { ChartEditor, type ChartEditorHandle } from '@/features/chart/ChartEditor'
 import { useChart } from '@/features/chart/ChartProvider'
-import { DifficultyLevelFields } from '@/features/chart/DifficultyLevelFields'
-import { libraryMetadata, tiers } from '@/features/chart/libraryMetadata'
+import { ChartTrackFields } from '@/features/chart/ChartTrackFields'
+import { activeTrackId } from '@/features/chart/chartTracks'
 import { adjacentBeatLine, bpmAtTime, retimeInitialBpm, snapToBeatLine } from '@/features/chart/tempoMap'
 import { EDITOR_LANE_WIDTH, type ChartNote, type ToolMode } from '@/features/chart/types'
 
@@ -92,8 +92,9 @@ export default function ChartEditorPage() {
   const [aiOpen, setAiOpen] = useState(false)
   const [noteImportOpen, setNoteImportOpen] = useState(false)
   const [propertiesInDrawer, setPropertiesInDrawer] = useState(() => window.matchMedia?.(NOTE_PROPERTIES_DRAWER_QUERY).matches ?? false)
-  const [propertiesTarget, setPropertiesTarget] = useState<{ chartId: string; tier?: number } | null>(null)
-  const propertiesOpen = propertiesInDrawer && propertiesTarget?.chartId === activeChartId && propertiesTarget.tier === chart.library?.tier
+  const trackId = activeTrackId(chart)
+  const [propertiesTarget, setPropertiesTarget] = useState<{ chartId: string; trackId: number } | null>(null)
+  const propertiesOpen = propertiesInDrawer && propertiesTarget?.chartId === activeChartId && propertiesTarget.trackId === trackId
   useEffect(() => {
     const viewport = window.matchMedia?.(NOTE_PROPERTIES_DRAWER_QUERY)
     if (!viewport) return
@@ -320,7 +321,7 @@ export default function ChartEditorPage() {
 
   return <Sheet open={propertiesOpen} onOpenChange={open => {
     if (!open) commitFocusedNoteProperty()
-    setPropertiesTarget(open ? { chartId: activeChartId, tier: chart.library?.tier } : null)
+    setPropertiesTarget(open ? { chartId: activeChartId, trackId } : null)
   }}><div className="editor-page page-enter">
     <header className="game-page-toolbar editor-toolbar">
       <Tooltip><TooltipTrigger asChild><GameButton size="icon-lg" aria-label={text('退出编辑器', 'Exit editor')} onClick={leaveEditor}><ArrowLeft /></GameButton></TooltipTrigger><TooltipContent side="bottom">{text('退出编辑器', 'Exit editor')}</TooltipContent></Tooltip>
@@ -418,13 +419,18 @@ export default function ChartEditorPage() {
     </SheetContent>}
 
     <EffectsModule editor={effectsEditor} />
-    {noteImportOpen && <Suspense fallback={null}><NoteImportDialog key={activeChartId} onClose={() => setNoteImportOpen(false)} onApplied={() => { setSelectedIds(new Set()); setHoldStart(null); setRegion(null); setTool('note') }} /></Suspense>}
+    {noteImportOpen && <Suspense fallback={null}><NoteImportDialog key={`${activeChartId}:${trackId}`} onClose={() => setNoteImportOpen(false)} onApplied={() => { setSelectedIds(new Set()); setHoldStart(null); setRegion(null); setTool('note') }} /></Suspense>}
     {aiOpen && <Suspense fallback={null}><AiChartDialog key={activeChartId} onClose={() => setAiOpen(false)} onApplied={() => { setSelectedIds(new Set()); setHoldStart(null); setRegion(null); setTool('note') }} subdivision={subdivision} initialRange={region?.end != null ? { start: region.start, end: region.end } : null} /></Suspense>}
 
     <Sheet open={openSheet === 'info'} onOpenChange={(open) => setOpenSheet(open ? 'info' : null)}>
       <SheetContent className="editor-sheet">
-        <SheetHeader><SheetTitle>{text('谱面信息', 'Chart info')} · {tiers[libraryMetadata(chart.library).tier]}</SheetTitle><SheetDescription>{storageStatus === 'saving' ? text('正在保存到内部谱面库', 'Saving to the local chart library') : storageStatus === 'error' ? text('内部保存失败', 'Local save failed') : text('已自动保存到内部谱面库', 'Autosaved to the local chart library')}</SheetDescription></SheetHeader>
+        <SheetHeader><SheetTitle>{text('谱面信息', 'Chart info')}</SheetTitle><SheetDescription>{storageStatus === 'saving' ? text('正在保存到内部谱面库', 'Saving to the local chart library') : storageStatus === 'error' ? text('内部保存失败', 'Local save failed') : text('已自动保存到内部谱面库', 'Autosaved to the local chart library')}</SheetDescription></SheetHeader>
         <div className="editor-sheet-scroll" data-scroll-region>
+          <section className="sheet-section config-form">
+            <ChartTrackFields key={`${activeChartId}:${trackId}`} track={chart} onCommit={(field, value) => {
+              setChart(current => current[field] === value ? current : { ...current, [field]: value })
+            }} />
+          </section>
           <section className="sheet-section">
             <div className="sheet-section-heading"><span><Music2 /></span><div><h3>{text('歌曲信息', 'Song info')}</h3><p>{text('修改初始 BPM 时会保持音符相对节拍位置。', 'Changing the initial BPM preserves each note’s relative beat position.')}</p></div></div>
             <div className="config-form">
@@ -433,13 +439,6 @@ export default function ChartEditorPage() {
               <label><span>{text('初始 BPM', 'Initial BPM')}</span><Input inputMode="decimal" value={bpmDraft} onChange={(event) => { const raw = event.target.value; setBpmDraft(raw) }} onBlur={() => { const value = Number(bpmDraft); if (bpmDraft === '' || !Number.isFinite(value) || value < BPM_MIN || value > BPM_MAX) { showToast(text(`BPM 需在 ${BPM_MIN}–${BPM_MAX} 之间`, `BPM must be between ${BPM_MIN} and ${BPM_MAX}`)); setBpmDraft(String(chart.bpm)) } else applyBpm(value) }} /></label>
               <label><span>{text('谱面偏移（ms）', 'Chart offset (ms)')}</span><Input inputMode="numeric" value={offsetDraft} onChange={(event) => { const raw = event.target.value; setOffsetDraft(raw) }} onBlur={() => { if (offsetDraft === '' || !Number.isFinite(Number(offsetDraft))) { showToast(text('偏移值必须是有效毫秒数', 'Offset must be a valid millisecond value')); setOffsetDraft(String(chart.offset)) } else applyOffset(Number(offsetDraft)) }} /></label>
             </div>
-            <DifficultyLevelFields levels={libraryMetadata(chart.library).levels} onCommit={(tier, level) => {
-              setChart(current => {
-                const meta = libraryMetadata(current.library)
-                if (meta.levels[tier] === level) return current
-                return { ...current, library: { ...meta, levels: meta.levels.map((value, index) => index === tier ? level : value) } }
-              })
-            }} />
             <div className="chart-media-card">
               <button type="button" className="chart-media-picker" onClick={() => void chooseAudio()}>
                 <span className="audio-icon"><Upload /></span>
