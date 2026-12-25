@@ -1,12 +1,12 @@
 import { EffectsModule, useEffectsEditor } from '@/features/chart/effects/EffectsModule'
 import { normalizeEffects } from '@/features/chart/effects/scrollSpeed'
 import { shiftChartOffset } from '@/features/chart/editHistory'
-import { aiChartCopy, backgroundVideoPreviewCopy, bpmDetectionCopy, editorEffects, editorTraceCopy, improvisationCopy, noteImportTitle, notePropertiesCopy, redZoneCopy } from '@/config/app'
+import { backgroundVideoPreviewCopy, bpmDetectionCopy, editorEffects, editorTraceCopy, improvisationCopy, noteImportTitle, notePropertiesCopy, redZoneCopy } from '@/config/app'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   ArrowLeft, BookOpen, ClipboardPaste, Copy, FlipHorizontal2, Gamepad2, Gauge, ImagePlus,
   Music2, Pause, Play, Plus, Redo2, ScanSearch, SlidersHorizontal, Trash2,
-  Undo2, Upload, X, Sparkles, FileJson, FileUp,
+  Undo2, Upload, X, Sparkles, FileUp,
 } from 'lucide-react'
 import { navigate } from '@/app/navigation'
 import { isTouchWeb, useMobileBack } from '@/app/mobileBack'
@@ -27,10 +27,9 @@ import { copyChartSelection, mapChartSelection, readChartClipboard } from '@/fea
 import { ChartTrackFields } from '@/features/chart/ChartTrackFields'
 import { activeTrackId } from '@/features/chart/chartTracks'
 import { adjacentBeatLine, bpmAtTime, retimeInitialBpm, snapToBeatLine } from '@/features/chart/tempoMap'
-import type { ChartNote, ToolMode } from '@/features/chart/types'
+import type { ChartNote, NoteKind, ToolMode } from '@/features/chart/types'
 
 const SUBDIVISIONS = [2, 3, 4, 6, 8, 12, 16, 24, 32] as const
-const AiChartDialog = lazy(() => import('@/features/chart/ai/AiChartDialog'))
 const NoteImportDialog = lazy(() => import('@/features/chart/NoteImportDialog'))
 const NotePropertiesPanel = lazy(() => import('@/features/chart/effects/NotePropertiesPanel'))
 const NOTE_PROPERTIES_DRAWER_QUERY = '(max-width: 1024px)'
@@ -90,9 +89,10 @@ export default function ChartEditorPage() {
     editorRef.current?.flushSeek()
     return togglePlay(playbackRate, subdivision, playbackLifetime.current?.signal)
   }, [playbackRate, subdivision, togglePlay])
-  const [tool, setTool] = useState<ToolMode>('note')
+  const [noteKind, setNoteKind] = useState<NoteKind>('note')
+  const [action, setAction] = useState<Exclude<ToolMode, NoteKind> | null>(null)
+  const tool = action ?? noteKind
   const [redMode, setRedMode] = useState(false)
-  const [aiOpen, setAiOpen] = useState(false)
   const [noteImportOpen, setNoteImportOpen] = useState(false)
   const [propertiesInDrawer, setPropertiesInDrawer] = useState(() => window.matchMedia?.(NOTE_PROPERTIES_DRAWER_QUERY).matches ?? false)
   const trackId = activeTrackId(chart)
@@ -110,7 +110,7 @@ export default function ChartEditorPage() {
     viewport.addEventListener?.('change', changeLayout)
     return () => viewport.removeEventListener?.('change', changeLayout)
   }, [])
-  const effectsEditor = useEffectsEditor(tool, (tool) => { setTool(tool); setHoldStart(null); setRegion(null); setSelectedIds(new Set()) })
+  const effectsEditor = useEffectsEditor(tool, (next) => { setAction(next === 'effect' ? next : null); setHoldStart(null); setRegion(null); setSelectedIds(new Set()) })
   const [holdStart, setHoldStart] = useState<{ lane: number; time: number } | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const selectNotes = useCallback((ids: Set<string>) => {
@@ -174,10 +174,18 @@ export default function ChartEditorPage() {
   }
 
   const resetToolContext = useCallback((next: ToolMode) => {
-    setTool(next); setHoldStart(null)
-    if (next !== 'region') setRegion(null)
-    if (next !== 'delete') setSelectedIds(new Set())
+    if (next === 'note' || next === 'hold') {
+      setNoteKind(next)
+      setAction(null)
+    } else setAction(next)
+    setHoldStart(null)
+    setRegion(null)
+    setSelectedIds(new Set())
   }, [])
+  const toggleRedMode = useCallback(() => {
+    setRedMode((value) => !value)
+    resetToolContext(noteKind)
+  }, [noteKind, resetToolContext])
   const chooseRegionLine = useCallback((time: number) => {
     if (!region || region.end !== null) { setRegion({ start: time, end: null }); selectNotes(new Set()); return }
     const start = Math.min(region.start, time); const end = Math.max(region.start, time)
@@ -187,7 +195,7 @@ export default function ChartEditorPage() {
     if (!canCopy) return
     const regionStart = region?.end != null ? region.start : undefined
     setClipboard(copyChartSelection(activeChartId, chart, selectedNotes, regionEffects, regionStart, subdivision))
-    setSelectedIds(new Set()); setRegion(null); setTool('note')
+    setSelectedIds(new Set()); setRegion(null); setAction(null)
     playCopyConfirmation()
     showEditorFeedback(text('已复制到粘贴板', 'Copied to clipboard'), regionEffects.length
       ? text(`已复制 ${selectedNotes.length} 个音符、${regionEffects.length} 个变速。`, `Copied ${selectedNotes.length} notes and ${regionEffects.length} speed effects.`)
@@ -209,7 +217,7 @@ export default function ChartEditorPage() {
       commitEdit((previous) => ({ ...previous, effects, notes: pasted.length ? [...previous.notes, ...pasted].sort((a, b) => a.time - b.time) : previous.notes }))
     } else commitNotes([...chart.notes, ...pasted])
     if (pasted.length) setRedMode(Boolean(pasted[0].red))
-    setSelectedIds(new Set(pasted.map((note) => note.id))); setRegion(null); setTool('note')
+    setSelectedIds(new Set(pasted.map((note) => note.id))); setRegion(null); setAction(null)
     if (pastedEffects.length) showEditorFeedback(text('已粘贴选区内容', 'Region contents pasted'), text(`已粘贴 ${pasted.length} 个音符、${pastedEffects.length} 个变速。`, `Pasted ${pasted.length} notes and ${pastedEffects.length} speed effects.`))
     else showEditorFeedback(text('已粘贴音符', 'Notes pasted'), text(`${pasted.length} 个音符已粘贴并保持选中。`, `${pasted.length} notes pasted and kept selected.`))
   }, [activeChartId, chart, clipboard, commitEdit, commitNotes, showEditorFeedback, subdivision, text])
@@ -222,9 +230,10 @@ export default function ChartEditorPage() {
     commitNotes(chart.notes.map((note) => ids.has(note.id) ? { ...note, lane: 3 - note.lane } : note)); showEditorFeedback(text('已镜像音符', 'Notes mirrored'), text(`${ids.size} 个音符已左右镜像。`, `${ids.size} notes mirrored horizontally.`))
   }, [chart.notes, commitNotes, selectedNotes, showEditorFeedback, text])
   const deleteSelection = useCallback(() => {
-    if (!selectedIds.size) { setTool('delete'); setHoldStart(null); return }
-    commitNotes(chart.notes.filter((note) => !(selectedIds.has(note.id) && Boolean(note.red) === redMode))); setSelectedIds(new Set()); setTool('note')
-  }, [chart.notes, commitNotes, redMode, selectedIds])
+    if (!selectedNotes.length) return
+    commitNotes(chart.notes.filter((note) => !(selectedIds.has(note.id) && Boolean(note.red) === redMode)))
+    resetToolContext(noteKind)
+  }, [chart.notes, commitNotes, noteKind, redMode, resetToolContext, selectedIds, selectedNotes.length])
   const changeSubdivision = useCallback((direction: -1 | 1) => {
     setSubdivision((current) => {
       const index = SUBDIVISIONS.indexOf(current)
@@ -232,9 +241,8 @@ export default function ChartEditorPage() {
     })
   }, [])
   const toggleActionTool = useCallback((next: 'region' | 'delete') => {
-    resetToolContext(tool === next ? 'note' : next)
-    setSelectedIds(new Set()); setRegion(null)
-  }, [resetToolContext, tool])
+    resetToolContext(tool === next ? noteKind : next)
+  }, [noteKind, resetToolContext, tool])
   const chooseTempoLine = useCallback((time: number) => {
     const existing = chart.bpmChanges.find((change) => Math.abs(change.time - time) < 0.01)
     setTempoTime(time)
@@ -248,7 +256,7 @@ export default function ChartEditorPage() {
       ...previous,
       bpmChanges: [...previous.bpmChanges.filter((change) => Math.abs(change.time - tempoTime) >= 0.01), { time: tempoTime, bpm }].sort((a, b) => a.time - b.time),
     }))
-    setTempoTime(null); setTool('note'); showToast(text(`已在 ${formatTime(tempoTime)} 设置 ${bpm} BPM`, `Set ${bpm} BPM at ${formatTime(tempoTime)}`))
+    setTempoTime(null); setAction(null); showToast(text(`已在 ${formatTime(tempoTime)} 设置 ${bpm} BPM`, `Set ${bpm} BPM at ${formatTime(tempoTime)}`))
   }, [commitEdit, showToast, tempoDraft, tempoTime, text])
   const deleteTempoChange = useCallback((time: number) => {
     commitEdit((previous) => ({ ...previous, bpmChanges: previous.bpmChanges.filter((change) => Math.abs(change.time - time) >= 0.01) }))
@@ -265,7 +273,7 @@ export default function ChartEditorPage() {
 
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement
+      const target = event.target instanceof HTMLElement ? event.target : document.body
       if (event.defaultPrevented || propertiesOpen || target.closest('[role="dialog"], [role="alertdialog"], [role="listbox"]')) return
       if (event.code === 'Space' && target.closest('.video-preview button')) return
       const editing = target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement || target.isContentEditable
@@ -279,7 +287,12 @@ export default function ChartEditorPage() {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') { event.preventDefault(); setRegion(null); setSelectedIds(new Set(chart.notes.map((note) => note.id))); return }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && canCopy) { event.preventDefault(); copySelection(); return }
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'v' && clipboard) { event.preventDefault(); pasteAtCurrentBeat(); return }
-      if (event.repeat) return
+      if (event.repeat || event.isComposing) return
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !target.closest('[role="slider"], [role="menu"]')) {
+        if (event.code === 'Digit1' || event.code === 'Numpad1') { event.preventDefault(); resetToolContext('note'); return }
+        if (event.code === 'Digit2' || event.code === 'Numpad2') { event.preventDefault(); resetToolContext('hold'); return }
+        if (event.code === 'KeyR') { event.preventDefault(); toggleRedMode(); return }
+      }
       if (event.code === 'KeyQ') { event.preventDefault(); void toggleEditorPlay() }
       if (event.code === 'Delete' && selectedIds.size) { event.preventDefault(); deleteSelection() }
       if (event.code === 'ArrowUp') { event.preventDefault(); setCurrentTime(adjacentBeatLine(chart, editorRef.current?.flushSeek() ?? currentTime, subdivision, 1)) }
@@ -288,7 +301,7 @@ export default function ChartEditorPage() {
     }
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
-  }, [canCopy, chart, clipboard, copySelection, currentTime, deleteSelection, flushActiveChart, pasteAtCurrentBeat, playbackRate, propertiesOpen, redo, selectedIds.size, setCurrentTime, showToast, subdivision, text, toggleEditorPlay, undo])
+  }, [canCopy, chart, clipboard, copySelection, currentTime, deleteSelection, flushActiveChart, pasteAtCurrentBeat, playbackRate, propertiesOpen, redo, selectedIds.size, setCurrentTime, showToast, subdivision, text, toggleEditorPlay, toggleRedMode, resetToolContext, undo])
 
   if (!activeChartId) return <div className="editor-page page-enter">
     <div className="editor-workspace">
@@ -327,7 +340,6 @@ export default function ChartEditorPage() {
       <GameButton className="primary" onClick={() => setOpenSheet('playtest')}><Gamepad2 />{text('谱面试玩', 'Playtest')}</GameButton>
       <div role="group" className="editor-utility-actions" data-scroll-region aria-label={text('编辑器工具栏', 'Editor toolbar')}>
         <Tooltip><TooltipTrigger asChild><GameButton size="icon-lg" onClick={() => { editorRef.current?.flushSeek(); setNoteImportOpen(true) }} aria-label={text(noteImportTitle.zh, noteImportTitle.en)}><FileUp /></GameButton></TooltipTrigger><TooltipContent side="bottom" sideOffset={9}>{text(noteImportTitle.zh, noteImportTitle.en)}</TooltipContent></Tooltip>
-        <Tooltip><TooltipTrigger asChild><GameButton size="icon-lg" onClick={() => { editorRef.current?.flushSeek(); setAiOpen(true) }} aria-label={text(aiChartCopy.title.zh, aiChartCopy.title.en)}><FileJson /></GameButton></TooltipTrigger><TooltipContent side="bottom" sideOffset={9}>{text(aiChartCopy.title.zh, aiChartCopy.title.en)}</TooltipContent></Tooltip>
         <Tooltip><TooltipTrigger asChild><GameButton size="icon-lg" onClick={() => setOpenSheet('info')} aria-label={text('谱面信息', 'Chart info')}><BookOpen /></GameButton></TooltipTrigger><TooltipContent side="bottom" sideOffset={9}>{text('谱面信息', 'Chart info')}</TooltipContent></Tooltip>
         <Tooltip><TooltipTrigger asChild><GameButton size="icon-lg" onClick={() => setOpenSheet('tempo')} aria-label={text('BPM 变化', 'BPM changes')}><Gauge /></GameButton></TooltipTrigger><TooltipContent side="bottom" sideOffset={9}>{text('BPM 变化', 'BPM changes')}</TooltipContent></Tooltip>
         <Tooltip><TooltipTrigger asChild><GameButton size="icon-lg" onClick={() => effectsEditor.setOpen(true)} aria-label={text(editorEffects.title.zh, editorEffects.title.en)}><Sparkles /></GameButton></TooltipTrigger><TooltipContent side="bottom" sideOffset={9}>{text(editorEffects.title.zh, editorEffects.title.en)}</TooltipContent></Tooltip>
@@ -379,9 +391,9 @@ export default function ChartEditorPage() {
         )}
       </div>
       <aside className={`editor-action-rail editor-action-rail-right${redMode ? ' red-placement' : ''}`} data-scroll-region aria-label={text('音符工具', 'Note tools')}>
-        <GameButton className="editor-action red-mode-toggle" aria-label={text(redZoneCopy.mode.zh, redZoneCopy.mode.en)} aria-pressed={redMode} onClick={() => { setRedMode((value) => !value); resetToolContext(tool === 'hold' ? 'hold' : 'note'); setSelectedIds(new Set()); setRegion(null) }}><Sparkles /><b>{text(redZoneCopy.mode.zh, redZoneCopy.mode.en)}</b></GameButton>
-        <GameButton className="editor-action" aria-pressed={tool === 'note'} onClick={() => resetToolContext('note')}><span className="note-glyph tap" /><b>NOTE</b></GameButton>
-        <GameButton className="editor-action" aria-pressed={tool === 'hold'} onClick={() => resetToolContext('hold')}><span className="note-glyph hold" /><b>HOLD</b></GameButton>
+        <GameButton className="editor-action red-mode-toggle" aria-label={text(redZoneCopy.mode.zh, redZoneCopy.mode.en)} aria-pressed={redMode} aria-keyshortcuts="R" title={text(redZoneCopy.mode.zh, redZoneCopy.mode.en) + ' (R)'} onClick={toggleRedMode}><Sparkles /><b>{text(redZoneCopy.mode.zh, redZoneCopy.mode.en)}</b></GameButton>
+        <GameButton className="editor-action" aria-keyshortcuts="1" title="NOTE (1)" aria-pressed={tool === 'note'} onClick={() => resetToolContext('note')}><span className="note-glyph tap" /><b>NOTE</b></GameButton>
+        <GameButton className="editor-action" aria-keyshortcuts="2" title="HOLD (2)" aria-pressed={tool === 'hold'} onClick={() => resetToolContext('hold')}><span className="note-glyph hold" /><b>HOLD</b></GameButton>
       </aside>
       {!propertiesInDrawer && <aside className="note-properties note-inspector" aria-labelledby="note-inspector-title" tabIndex={-1} onKeyDown={onPropertiesKeyDown}>
         <header className="note-properties-header">
@@ -417,8 +429,7 @@ export default function ChartEditorPage() {
     </SheetContent>}
 
     <EffectsModule editor={effectsEditor} />
-    {noteImportOpen && <Suspense fallback={null}><NoteImportDialog key={`${activeChartId}:${trackId}`} onClose={() => setNoteImportOpen(false)} onApplied={() => { setSelectedIds(new Set()); setHoldStart(null); setRegion(null); setTool('note') }} /></Suspense>}
-    {aiOpen && <Suspense fallback={null}><AiChartDialog key={activeChartId} onClose={() => setAiOpen(false)} onApplied={() => { setSelectedIds(new Set()); setHoldStart(null); setRegion(null); setTool('note') }} subdivision={subdivision} initialRange={region?.end != null ? { start: region.start, end: region.end } : null} /></Suspense>}
+    {noteImportOpen && <Suspense fallback={null}><NoteImportDialog key={`${activeChartId}:${trackId}`} onClose={() => setNoteImportOpen(false)} onApplied={() => { setSelectedIds(new Set()); setHoldStart(null); setRegion(null); setAction(null) }} /></Suspense>}
 
     <Sheet open={openSheet === 'info'} onOpenChange={(open) => setOpenSheet(open ? 'info' : null)}>
       <SheetContent className="editor-sheet">

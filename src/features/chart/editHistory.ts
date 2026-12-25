@@ -1,8 +1,8 @@
 import type { Chart, ChartTrack } from './types'
 
-export type EditSnapshot = Pick<Chart, 'notes' | 'bpm' | 'bpmChanges' | 'effects' | 'offset' | 'aiImportHistory' | 'tracks'>
-export const editSnapshot = ({ notes, bpm, bpmChanges, effects, offset, aiImportHistory, tracks }: Chart): EditSnapshot => ({
-  notes, bpm, bpmChanges, effects, offset, aiImportHistory, ...(tracks && { tracks }),
+export type EditSnapshot = Pick<Chart, 'notes' | 'bpm' | 'bpmChanges' | 'effects' | 'offset' | 'tracks'>
+export const editSnapshot = ({ notes, bpm, bpmChanges, effects, offset, tracks }: Chart): EditSnapshot => ({
+  notes, bpm, bpmChanges, effects, offset, ...(tracks && { tracks }),
 })
 export const restoreEdit = (chart: Chart, snapshot: EditSnapshot): Chart => ({ ...chart, ...snapshot })
 
@@ -10,10 +10,9 @@ export function shiftChartOffset(chart: Chart, offset: number): Chart {
   const delta = offset - chart.offset
   if (!delta) return chart
   const beforeStart = ({ time, endTime = time }: { time: number; endTime?: number }) => time + delta < 0 || endTime + delta < 0
-  const shiftTrack = ({ notes, effects, aiImportHistory }: ChartTrack): ChartTrack => {
+  const shiftTrack = ({ notes, effects }: ChartTrack): ChartTrack => {
     if (notes.some(beforeStart) || effects.some(beforeStart)) throw new Error('Offset would move chart events before zero')
     return {
-      aiImportHistory,
       notes: notes.map((n) => ({ ...n, time: n.time + delta, ...(n.endTime === undefined ? {} : { endTime: n.endTime + delta }) })),
       effects: effects.map((e) => ({ ...e, time: e.time + delta, ...(e.endTime === undefined ? {} : { endTime: e.endTime + delta }) })),
     }

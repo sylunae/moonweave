@@ -36,10 +36,6 @@ requireMatch(libraryCards.includes('className="library-density-bars"') && !libra
 requireMatch(/\.library-density-bars \{[^}]*position:\s*relative;[^}]*flex-direction:\s*row;/.test(styles),
   'Library density bars must stay in flow and run horizontally')
 
-const aiDialog = read('src/features/chart/ai/AiChartDialog.tsx')
-requireMatch(aiDialog.includes('className="ai-chart-body" data-scroll-region'), 'AI dialog must mark its local scroll region')
-requireMatch(/\.ai-chart-dialog \{[^}]*max-height:/.test(styles), 'AI dialog must fit the viewport')
-requireMatch(/\.ai-chart-body \{[^}]*overflow-y:\s*auto;/.test(styles), 'AI dialog body must scroll independently')
 
 for (const page of ['src/pages/ProfilePage.tsx', 'src/pages/CommunityPage.tsx', 'src/pages/HomePage.tsx', 'src/pages/CreatorPage.tsx'].filter((page) => existsSync(resolve(root, page)))) {
   const source = read(page)

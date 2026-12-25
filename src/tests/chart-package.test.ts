@@ -28,6 +28,16 @@ describe('Moonweave chart packages', () => {
     expect([...unpacked.assets.cover!.data]).toEqual([6, 7, 8])
   })
 
+  it('keeps notes on every track while discarding obsolete import history', () => {
+    const note = { id: 'n1', kind: 'note', lane: 0, time: 300 }
+    const track = { notes: [note], aiImportHistory: ['batch'] }
+    const chart = normalizeChart({ ...track, trackId: 1, tracks: { 2: track } })
+    for (const loaded of [chart, chart.tracks?.[2]]) {
+      expect(loaded?.notes).toEqual([note])
+      expect(loaded).not.toHaveProperty('aiImportHistory')
+    }
+  })
+
   it('loads legacy charts with per-chart lane width settings', () => {
     expect(normalizeChart({ settings: { editorZoom: 340, editorLaneWidthPercent: 90 } }).settings).toEqual({ editorZoom: 340 })
   })
@@ -66,8 +76,8 @@ describe('Moonweave chart packages', () => {
     }
   })
 
-  it('rejects malformed native notes and AI documents without silently dropping notes', async () => {
-    for (const invalid of [{ format: 'moonweave-ai-chart', notes: [] }, { version: 1, notes: [{ kind: 'hold' }] }]) {
+  it('rejects malformed native notes and foreign formats without silently dropping notes', async () => {
+    for (const invalid of [{ format: 'other-format', notes: [] }, { version: 1, notes: [{ kind: 'hold' }] }]) {
       await expect(readNoteSource(new File([JSON.stringify(invalid)], 'chart.json'))).rejects.toThrow()
     }
   })

@@ -16,7 +16,6 @@ import { EditorPlaybackTrace } from './editorPlaybackTrace'
 import { cacheEditorAudio } from './editorAudio'
 import { bpmDetectionCopy } from '@/config/app'
 import type { BpmFailureReason } from './detectBpm'
-import { applyAiPlan, type AiPlan } from './ai/aiChart'
 import { noteImportIssue } from './noteImport'
 
 // Give the audio thread time to accept each one-shot source before its
@@ -72,7 +71,6 @@ interface ChartContextValue {
   commitNotes(notes: ChartNote[]): void
   importNotes(notes: ChartNote[], chartId: string, trackId: number): Promise<'saved' | 'unsaved' | 'stale' | 'duration' | 'duplicate'>
   commitEdit(update: (chart: Chart) => Chart): void
-  applyAiImport(plan: AiPlan): Promise<boolean>
   undo(): void
   redo(): void
   chooseAudio(): Promise<void>
@@ -743,12 +741,6 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     commitNotes(notes)
     return await flushActiveChart() ? 'saved' : 'unsaved'
   }, [commitNotes, flushActiveChart, stopPlayback])
-  const applyAiImport = useCallback(async (plan: AiPlan) => {
-    applyAiPlan(chartRef.current, activeIdRef.current, plan)
-    stopPlayback()
-    commitEdit((previous) => applyAiPlan(previous, activeIdRef.current, plan))
-    return flushActiveChart()
-  }, [commitEdit, flushActiveChart, stopPlayback])
   const undo = useCallback(() => {
     const previous = historyRef.current.at(-1)
     if (!previous) return
@@ -918,8 +910,8 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     improvising, setImprovising, chart, setChart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, audioRef, downloadEditorTrace, editorOutput: preparedAudioRef.current?.output?.active ? preparedAudioRef.current.output : undefined, currentTime, isPlaying,
     historyLength: history.length, futureLength: future.length, toast,
     detectCurrentBpm, detectingBpm: Boolean(bpmRequest),
-    setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast,
-  }), [downloadEditorTrace, improvising, chart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, currentTime, isPlaying, history.length, future.length, toast, detectCurrentBpm, bpmRequest, setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast])
+    setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast,
+  }), [downloadEditorTrace, improvising, chart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, currentTime, isPlaying, history.length, future.length, toast, detectCurrentBpm, bpmRequest, setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast])
   return <ChartContext.Provider value={value}>
     <audio ref={audioRef} src={audioUrl || undefined} preload="auto" onLoadedMetadata={(event) => {
       if (event.currentTarget.currentSrc === preparedAudioRef.current?.url) return

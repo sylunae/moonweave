@@ -33,8 +33,6 @@ export interface ChartTrack {
   level?: string
   notes: ChartNote[]
   effects: ChartEffect[]
-  /** Recent AI batch IDs; restored together with notes when undoing. */
-  aiImportHistory: string[]
 }
 
 export interface Chart extends ChartTrack {
@@ -78,7 +76,6 @@ export const DEFAULT_CHART: Chart = {
   offset: 0,
   duration: 120000,
   notes: [],
-  aiImportHistory: [],
   settings: { editorZoom: 230 },
 }
 
@@ -116,7 +113,6 @@ function normalizeTrack(value: TrackInput): ChartTrack {
   }) : []
   return {
     ...trackMetadata(value), notes, effects: normalizeEffects(value.effects),
-    aiImportHistory: Array.isArray(value.aiImportHistory) ? value.aiImportHistory.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128).slice(-200) : [],
   }
 }
 
@@ -125,7 +121,8 @@ const validTrackId = (id: number) => Number.isInteger(id) && id > 0 && id <= 0xf
 
 export function normalizeChart(input: unknown): Chart {
   if (!input || typeof input !== 'object') throw new Error(currentText('谱面文件格式无效', 'Invalid chart file format'))
-  const { tracks: rawTracks, trackId: rawId, library, difficultyName, level, animations, ...value } = input as Partial<Chart> & {
+  const { tracks: rawTracks, trackId: rawId, library, difficultyName, level, animations, aiImportHistory: _obsoleteHistory, ...value } = input as Partial<Chart> & {
+    aiImportHistory?: unknown
     animations?: unknown
     library?: { levels?: unknown[]; tier?: unknown }
   }
@@ -136,7 +133,7 @@ export function normalizeChart(input: unknown): Chart {
   const legacyIndex = Number.isInteger(previousIndex) && levels[previousIndex] ? previousIndex : (firstLevel < 0 ? 1 : firstLevel)
   const trackId = legacy ? legacyIndex + 1 : validTrackId(rawId ?? 0) ? rawId! : 1
   const legacyMetadata = (track: ChartTrack, index: number) => {
-    if (!track.notes.length && !track.effects.length && !track.aiImportHistory.length && levels[index] <= 1) return {}
+    if (!track.notes.length && !track.effects.length && levels[index] <= 1) return {}
     return { difficultyName: legacyNames[index], ...(levels[index] > 0 && { level: String(levels[index]) }) }
   }
   const active = normalizeTrack({ ...value, difficultyName, level, animations })
@@ -152,7 +149,7 @@ export function normalizeChart(input: unknown): Chart {
   if (legacy) levels.forEach((level, index) => {
     const id = index + 1
     if (id !== trackId && level > 1 && !tracks[id]) {
-      tracks[id] = { notes: [], effects: [], aiImportHistory: [], difficultyName: legacyNames[index], level: String(level) }
+      tracks[id] = { notes: [], effects: [], difficultyName: legacyNames[index], level: String(level) }
     }
   })
   const settings: Partial<ChartSettings> = value.settings && typeof value.settings === 'object' ? value.settings : {}

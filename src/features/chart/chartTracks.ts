@@ -11,8 +11,8 @@ export function chartTrackLabel(track: ChartTrack, fallback: string) {
 }
 
 function activateTrack(chart: Chart, trackId: number, track: ChartTrack): Chart {
-  const { notes, effects, aiImportHistory, difficultyName, level, ...song } = chart
-  const tracks = { ...chart.tracks, [activeTrackId(chart)]: { notes, effects, aiImportHistory, difficultyName, level } }
+  const { notes, effects, difficultyName, level, ...song } = chart
+  const tracks = { ...chart.tracks, [activeTrackId(chart)]: { notes, effects, difficultyName, level } }
   delete tracks[trackId]
   return { ...song, ...track, trackId, tracks }
 }
@@ -32,7 +32,7 @@ export function addTrack(chart: Chart): Chart {
       id++
     }
   }
-  return activateTrack(chart, id, { notes: [], effects: [], aiImportHistory: [] })
+  return activateTrack(chart, id, { notes: [], effects: [] })
 }
 
 export function removeTrack(chart: Chart, id: number): Chart {
