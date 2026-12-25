@@ -9,7 +9,10 @@ import { scrollPositionAtTime } from '@/features/chart/tempoMap'
 import { normalizeChart, type Chart } from '@/features/chart/types'
 import ChartEditorPage from '@/pages/ChartEditorPage'
 
-vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: { judgmentLineHeight: 200, playbackRate: 1 } }) }))
+vi.mock('@/app/preferences', async (importOriginal) => {
+  const preferences = await importOriginal<typeof import('@/app/preferences')>()
+  return { ...preferences, usePreferences: () => ({ preferences: preferences.defaultPreferences }) }
+})
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (_zh: string, en: string) => en }) }))
 let useEditorChart: () => { chart: Chart; currentTime: number; activeChartId: string; commitEdit: (edit: (chart: Chart) => Chart) => void }
 vi.mock('@/features/chart/ChartProvider', () => ({ useChart: () => useEditorChart() }))
@@ -102,6 +105,47 @@ it.each([true, false])('pastes region speed effects with notes present: %s', asy
   const pasted = chart
   fireEvent.click(paste)
   expect(chart).toBe(pasted)
+})
+
+it('keeps a copied region through editor remounts and fits it to another song’s beat grid', async () => {
+  const source = normalizeChart({ bpm: 120, offset: 250, duration: 4000, bpmChanges: [{ time: 1250, bpm: 240 }],
+    notes: [{ ...notes[1], time: 1250, endTime: 1750, animation: { speed: 1, keys: {
+      opacity: [{ at: 1, value: 0.5, curve: 'step' }], hitOpacity: [{ at: 100, value: 0.5, curve: 'step' }],
+    } } }],
+    effects: [{ id: 'speed', type: 'scrollSpeed', time: 1000, multiplier: 2, transition: 'instant' }],
+  })
+  const target = normalizeChart({ bpm: 60, offset: 100, duration: 4000, bpmChanges: [{ time: 1600, bpm: 120 }],
+    notes: [{ ...notes[0], time: 100 }],
+  })
+  let chart = source
+  function Editor({ initial, id, time }: { initial: Chart; id: string; time: number }) {
+    const [current, setCurrent] = useState(initial)
+    chart = current
+    useEditorChart = () => ({ chart: current, currentTime: time, activeChartId: id, commitEdit: setCurrent })
+    return <TooltipProvider><ChartEditorPage /></TooltipProvider>
+  }
+  await act(async () => root.render(<Editor key="source" id="source" initial={source} time={1000} />))
+  const page = within(element)
+  fireEvent.click(page.getByRole('button', { name: 'Region' }))
+  const lane = element.querySelector('.edit-lane')!
+  for (const time of [750, 1750]) {
+    const y = 500 - (scrollPositionAtTime(source, time) - scrollPositionAtTime(source, 1000)) / 1000 * source.settings.editorZoom
+    fireEvent.click(lane, { clientY: y })
+  }
+  fireEvent.click(page.getByRole('button', { name: 'Copy selection' }))
+
+  await act(async () => root.render(<Editor key="target" id="target" initial={target} time={850} />))
+  fireEvent.click(page.getByRole('button', { name: 'Paste at the current judgment line' }))
+  expect(chart.notes).toEqual([target.notes[0], {
+    ...source.notes[0], id: expect.any(String), time: 1725, endTime: 2725,
+    animation: { speed: 1, keys: {
+      opacity: [{ at: 0.75, value: 0.5, curve: 'step' }], hitOpacity: [{ at: 100, value: 0.5, curve: 'step' }],
+    } },
+  }])
+  expect(chart.notes[1].id).not.toBe(source.notes[0].id)
+  expect(chart.effects).toEqual([{ ...source.effects[0], id: expect.any(String), time: 1350 }])
+  expect(chart.bpmChanges).toEqual(target.bpmChanges)
+  expect(chart.offset).toBe(target.offset)
 })
 
 it.each(['.edit-lane', '.editor-note'])('selects a region on click, never on pointerdown (%s)', async (selector) => {

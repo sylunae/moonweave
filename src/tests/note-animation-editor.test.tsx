@@ -16,9 +16,10 @@ vi.mock('@/features/chart/ChartProvider', () => ({ useChart: () => ({ chart, cur
   historyLength: 1, futureLength: 1, ...historyActions,
 }) }))
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (_: string, en: string) => en }) }))
-vi.mock('@/app/preferences', () => ({
-  usePreferences: () => ({ preferences: { judgmentLineHeight: 200, playbackRate: 1 } }),
-}))
+vi.mock('@/app/preferences', async (importOriginal) => {
+  const preferences = await importOriginal<typeof import('@/app/preferences')>()
+  return { ...preferences, usePreferences: () => ({ preferences: preferences.defaultPreferences }) }
+})
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 const first = { id: '0', kind: 'note', time: 1000, lane: 0, animation: motionPreset('brake', 2) } as const

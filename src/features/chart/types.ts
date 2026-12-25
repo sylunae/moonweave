@@ -21,10 +21,7 @@ export interface ChartNote {
 
 export interface ChartSettings {
   editorZoom: number
-  editorLaneWidthPercent?: number
 }
-
-export const EDITOR_LANE_WIDTH = { min: 50, max: 100, default: 100, step: 5 } as const
 
 export interface BpmChange {
   time: number
@@ -82,7 +79,7 @@ export const DEFAULT_CHART: Chart = {
   duration: 120000,
   notes: [],
   aiImportHistory: [],
-  settings: { editorZoom: 230, editorLaneWidthPercent: EDITOR_LANE_WIDTH.default },
+  settings: { editorZoom: 230 },
 }
 
 function trackMetadata({ difficultyName, level }: TrackInput) {
@@ -159,7 +156,6 @@ export function normalizeChart(input: unknown): Chart {
     }
   })
   const settings: Partial<ChartSettings> = value.settings && typeof value.settings === 'object' ? value.settings : {}
-  const laneWidth = settings.editorLaneWidthPercent
   const bpmChanges = Array.isArray(value.bpmChanges)
     ? [...new Map(value.bpmChanges.flatMap((change) => {
       if (!change || typeof change !== 'object') return []
@@ -192,9 +188,6 @@ export function normalizeChart(input: unknown): Chart {
     duration: Number.isFinite(value.duration) && value.duration! > 0 ? value.duration! : DEFAULT_CHART.duration,
     settings: {
       editorZoom: Number.isFinite(settings.editorZoom) ? Math.max(90, Math.min(1320, settings.editorZoom!)) : DEFAULT_CHART.settings.editorZoom,
-      editorLaneWidthPercent: typeof laneWidth === 'number' && Number.isFinite(laneWidth)
-        ? Math.max(EDITOR_LANE_WIDTH.min, Math.min(EDITOR_LANE_WIDTH.max, Math.round(laneWidth)))
-        : EDITOR_LANE_WIDTH.default,
     },
   }
 }

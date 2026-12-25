@@ -12,12 +12,16 @@ import { chartPackageAccept, createChartPackage, isChartPackageFile, readChartPa
 import { DEFAULT_CHART, normalizeManagedChart, type Chart, type ChartNote } from './types'
 import { snapToBeatLine } from './tempoMap'
 import { BpmDetectionDialog } from './BpmDetectionDialog'
+import { EditorPlaybackTrace } from './editorPlaybackTrace'
 import { cacheEditorAudio } from './editorAudio'
 import { bpmDetectionCopy } from '@/config/app'
 import type { BpmFailureReason } from './detectBpm'
 import { applyAiPlan, type AiPlan } from './ai/aiChart'
 import { noteImportIssue } from './noteImport'
 
+// Give the audio thread time to accept each one-shot source before its
+// scheduled sample. The chart stays at the seek target until that sample exits.
+const EDITOR_LEAD_SECONDS = 0.03
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 const text = (zh: string, en: string) => document.documentElement.lang.startsWith('zh') ? zh : en
 const freshChart = () => normalizeManagedChart(DEFAULT_CHART)
@@ -56,6 +60,8 @@ interface ChartContextValue {
   backgroundUrl: string
   coverUrl: string
   audioRef: React.RefObject<HTMLAudioElement | null>
+  downloadEditorTrace(): void
+  editorOutput?: ReturnType<typeof cacheEditorAudio>['output']
   currentTime: number
   isPlaying: boolean
   historyLength: number
@@ -70,6 +76,8 @@ interface ChartContextValue {
   undo(): void
   redo(): void
   chooseAudio(): Promise<void>
+  detectCurrentBpm(): void
+  detectingBpm: boolean
   chooseBackground(): Promise<void>
   removeBackground(): Promise<void>
   chooseCover(): Promise<void>
@@ -124,9 +132,20 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
   const toast = messages.at(-1)?.text ?? ''
   const [bpmRequest, setBpmRequest] = useState<{ sequence: number; id: string; url: string } | null>(null)
   const audioImportSequence = useRef(0)
+  const pendingAudioPick = useRef<number | null>(null)
   const audioRef = useRef<HTMLAudioElement>(null)
   const objectUrlRef = useRef('')
+  // A media seek can still be pending when the next source starts.
+  const editorPosition = useRef(0)
+  const editorTrace = useRef<EditorPlaybackTrace | null>(null)
+  const downloadEditorTrace = useCallback(() => editorTrace.current?.download(), [])
+  const editorSignal = useRef<AbortSignal | undefined>(undefined)
   const preparedAudioRef = useRef<ReturnType<typeof cacheEditorAudio> | null>(null)
+  const recordPlayback = useCallback((event: 'play' | 'seek' | 'pause' | 'frame', time: number) => {
+    const audio = audioRef.current
+    const prepared = preparedAudioRef.current
+    if (audio) editorTrace.current?.record(event, time, chartRef.current.offset, audio, prepared?.output, Boolean(prepared?.url))
+  }, [])
   const releasePreparedAudio = useCallback(() => {
     const prepared = preparedAudioRef.current
     preparedAudioRef.current = null
@@ -157,11 +176,22 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     setMessages(current => [...current.slice(-2), { id, text: message }])
   }, [])
   const stopPlayback = useCallback(() => {
+    editorSignal.current?.removeEventListener('abort', stopPlayback)
+    editorSignal.current = undefined
+    const output = preparedAudioRef.current?.output
+    if (output?.active) {
+      output.pause()
+      output.active = false
+      editorPosition.current = output.currentTime
+      if (audioRef.current) audioRef.current.currentTime = output.currentTime
+      setCurrentTimeState(output.currentTime * 1000)
+    }
     mediaWaitingRef.current = false
     playbackEpochRef.current += 1
     cancelAnimationFrame(animationRef.current)
     const audio = audioRef.current
     if (audio) {
+      if (!audio.paused) editorPosition.current = audio.currentTime
       audio.pause()
       playbackClockRef.current.stop(audio.currentTime * 1000)
     }
@@ -173,6 +203,8 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
       if (url) audio.src = url
       else audio.removeAttribute('src')
     }
+    editorPosition.current = 0
+    editorTrace.current = url ? new EditorPlaybackTrace() : null
     releasePreparedAudio()
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
     objectUrlRef.current = revoke ? url : ''
@@ -297,6 +329,7 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
   const resetTrack = useCallback((next: Chart) => {
     stopPlayback()
     if (audioRef.current) audioRef.current.currentTime = 0
+    editorPosition.current = 0
     playbackClockRef.current.reset(0)
     chartRef.current = next; setChart(next); setCurrentTimeState(0)
     historyRef.current = []; futureRef.current = []; setHistory([]); setFuture([])
@@ -476,27 +509,39 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     const id = activeIdRef.current
     if (!id) return
     const sequence = ++audioImportSequence.current
+    pendingAudioPick.current = sequence
     setBpmRequest(null)
     const isCurrent = () => id === activeIdRef.current && sequence === audioImportSequence.current
-    if (window.moonweave) {
-      const result = await window.moonweave.chooseAudio(id)
-      if (!result || !isCurrent()) return
+    try {
+      if (window.moonweave) {
+        const result = await window.moonweave.chooseAudio(id)
+        if (!result || !isCurrent()) return
+        stopPlayback()
+        const next = { ...chartRef.current, audioPath: result.audioPath, audioName: result.name }
+        chartRef.current = next; setChart(next); replaceAudioUrl(result.url); setCurrentTimeState(0)
+        await persistSnapshot(id, next)
+        if (isCurrent()) { setBpmRequest({ sequence, id, url: result.url }); showToast(text(bpmDetectionCopy.analyzing.zh, bpmDetectionCopy.analyzing.en)) }
+        return
+      }
+      const [file] = await chooseLocalFiles('audio/*,.flac,.m4a')
+      if (!file || !isCurrent()) return
       stopPlayback()
-      const next = { ...chartRef.current, audioPath: result.audioPath, audioName: result.name }
-      chartRef.current = next; setChart(next); replaceAudioUrl(result.url); setCurrentTimeState(0)
-      await persistSnapshot(id, next)
-      if (isCurrent()) { setBpmRequest({ sequence, id, url: result.url }); showToast(text(bpmDetectionCopy.analyzing.zh, bpmDetectionCopy.analyzing.en)) }
-      return
+      const next = { ...chartRef.current, audioPath: 'indexeddb', audioName: file.name }
+      const url = URL.createObjectURL(file)
+      chartRef.current = next; setChart(next); replaceAudioUrl(url, true); setCurrentTimeState(0)
+      await persistSnapshot(id, next, { audio: file })
+      if (isCurrent()) { setBpmRequest({ sequence, id, url }); showToast(text(bpmDetectionCopy.analyzing.zh, bpmDetectionCopy.analyzing.en)) }
+    } finally {
+      if (pendingAudioPick.current === sequence) pendingAudioPick.current = null
     }
-    const [file] = await chooseLocalFiles('audio/*,.flac,.m4a')
-    if (!file || !isCurrent()) return
-    stopPlayback()
-    const next = { ...chartRef.current, audioPath: 'indexeddb', audioName: file.name }
-    const url = URL.createObjectURL(file)
-    chartRef.current = next; setChart(next); replaceAudioUrl(url, true); setCurrentTimeState(0)
-    await persistSnapshot(id, next, { audio: file })
-    if (isCurrent()) { setBpmRequest({ sequence, id, url }); showToast(text(bpmDetectionCopy.analyzing.zh, bpmDetectionCopy.analyzing.en)) }
   }, [persistSnapshot, replaceAudioUrl, showToast, stopPlayback])
+
+  const detectCurrentBpm = useCallback(() => {
+    const id = activeIdRef.current
+    if (!id || !audioUrl || bpmRequest || pendingAudioPick.current === audioImportSequence.current) return
+    setBpmRequest({ sequence: ++audioImportSequence.current, id, url: audioUrl })
+    showToast(text(bpmDetectionCopy.detecting.zh, bpmDetectionCopy.detecting.en))
+  }, [audioUrl, bpmRequest, showToast])
 
   const chooseBackground = useCallback(async () => {
     const id = activeIdRef.current
@@ -661,10 +706,23 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     setCurrentTimeState(value)
     const audio = audioRef.current
     if (!audio) return
+    editorPosition.current = value / 1000
+    const output = preparedAudioRef.current?.output
+    if (output?.active) {
+      if (output.playFrom(editorPosition.current, EDITOR_LEAD_SECONDS)) {
+        recordPlayback('seek', value)
+        return
+      }
+      output.pause()
+      output.active = false
+      cancelAnimationFrame(animationRef.current)
+      setIsPlaying(false)
+    }
     audio.currentTime = value / 1000
+    recordPlayback('seek', value)
     if (audio.paused || audio.seeking || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA || mediaWaitingRef.current) playbackClockRef.current.reset(value)
     else playbackClockRef.current.start(value, performance.now(), audio.playbackRate, { waitForProgress: true })
-  }, [])
+  }, [recordPlayback])
   const commitEdit = useCallback((update: (chart: Chart) => Chart) => {
     const previous = chartRef.current
     const next = update(previous)
@@ -709,37 +767,90 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     chartRef.current = restored; setChart(restored)
     setHistory(historyRef.current); setFuture(futureRef.current)
   }, [])
-  const unavailableBpm = useCallback((reason: BpmFailureReason) => showToast(text(bpmDetectionCopy[reason].zh, bpmDetectionCopy[reason].en)), [showToast])
+  const dismissBpm = useCallback(() => setBpmRequest(null), [])
+  const unavailableBpm = useCallback((reason: BpmFailureReason) => {
+    dismissBpm()
+    showToast(text(bpmDetectionCopy[reason].zh, bpmDetectionCopy[reason].en))
+  }, [dismissBpm, showToast])
   const tick = useCallback(() => {
     const audio = audioRef.current
+    const output = preparedAudioRef.current?.output
+    if (output?.active) {
+      if (output.ended) {
+        output.active = false
+        editorPosition.current = 0
+        if (audio) audio.currentTime = 0
+        setCurrentTimeState(chartRef.current.duration)
+        setIsPlaying(false)
+      } else {
+        const time = Math.min(chartRef.current.duration, output.currentTime * 1000)
+        recordPlayback('frame', time)
+        setCurrentTimeState(time)
+        animationRef.current = requestAnimationFrame(tick)
+      }
+      return
+    }
     if (!audio || audio.paused || audio.ended) return
     const time = audio.seeking || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA || mediaWaitingRef.current
       ? audio.currentTime * 1000
       : playbackClockRef.current.getTime(audio.currentTime * 1000)
+    recordPlayback('frame', time)
     setCurrentTimeState(clamp(time, 0, chartRef.current.duration))
     animationRef.current = requestAnimationFrame(tick)
-  }, [])
+  }, [recordPlayback])
   const setPlaybackRate = useCallback((rate: number) => {
     if (rate !== 0.5 && rate !== 0.75 && rate !== 1) return
     setPreferences((current) => ({ ...current, playbackRate: rate }))
     const audio = audioRef.current
     if (!audio || audio.playbackRate === rate) return
+    const output = preparedAudioRef.current?.output
+    if (rate === 1 && output && !output.active && !audio.paused && !audio.ended && output.playFrom(audio.currentTime)) {
+      audio.pause()
+      audio.playbackRate = rate
+      cancelAnimationFrame(animationRef.current)
+      animationRef.current = requestAnimationFrame(tick)
+      return
+    }
+    if (output?.active) {
+      // Media elements preserve pitch at slow speeds. Hand off at the audible sample.
+      output.pause()
+      output.active = false
+      editorPosition.current = output.currentTime
+      audio.currentTime = editorPosition.current
+      audio.playbackRate = rate
+      playbackClockRef.current.reset(editorPosition.current * 1000)
+      const epoch = playbackEpochRef.current
+      void audio.play().catch(() => {
+        if (epoch === playbackEpochRef.current && audio.paused && !output.active) setIsPlaying(false)
+      })
+      return
+    }
     audio.playbackRate = rate
     if (!audio.paused && !audio.ended) {
       playbackClockRef.current.setRate(audio.currentTime * 1000, performance.now(), rate)
     }
-  }, [setPreferences])
+  }, [setPreferences, tick])
   const togglePlay = useCallback((playbackRate: number, subdivision: number, signal?: AbortSignal) => {
     const epoch = playbackEpochRef.current
     const toggle = async () => {
       if (epoch !== playbackEpochRef.current || signal?.aborted) return
       const audio = audioRef.current
       if (!audioUrl || !audio) { showToast(text('请先在编辑器右侧的谱面信息中选择歌曲音频', 'Select song audio from Chart Info on the right side of the editor first')); return }
-      if (!audio.paused && !audio.ended) {
+      editorSignal.current?.removeEventListener('abort', stopPlayback)
+      editorSignal.current = undefined
+      const output = preparedAudioRef.current?.output
+      if (output?.active || (!audio.paused && !audio.ended)) {
+        const position = output?.active ? output.currentTime : audio.currentTime
+        recordPlayback('pause', position * 1000)
+        if (output?.active) {
+          output.pause()
+          output.active = false
+        }
         audio.pause()
         cancelAnimationFrame(animationRef.current)
         const currentChart = chartRef.current
-        const value = snapToBeatLine(currentChart, audio.currentTime * 1000, subdivision)
+        const value = snapToBeatLine(currentChart, position * 1000, subdivision)
+        editorPosition.current = value / 1000
         audio.currentTime = value / 1000
         playbackClockRef.current.stop(value)
         setCurrentTimeState(value)
@@ -748,25 +859,43 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
       }
 
       try {
-        if (/\.mp3$/i.test(chartRef.current.audioName) && chartRef.current.duration <= 600_000) {
+        editorSignal.current = signal
+        signal?.addEventListener('abort', stopPlayback, { once: true })
+        const { audioName, audioPath, duration } = chartRef.current
+        if (duration <= 600_000 && [audioName, audioPath].some(name => /\.(mp3|m4a|ogg|flac|wav)$/i.test(name))) {
           const prepared = preparedAudioRef.current ??= cacheEditorAudio(audioUrl)
           const url = await prepared.ready
           if (prepared !== preparedAudioRef.current || epoch !== playbackEpochRef.current || signal?.aborted) return
           if (url && audio.src !== url) {
-            const position = audio.ended ? 0 : audio.currentTime
             audio.src = url
-            audio.currentTime = position
+            audio.currentTime = editorPosition.current
+          }
+          const player = prepared.output
+          if (player && playbackRate === 1) {
+            player.unlock()
+            const ready = await player.waitForOutput()
+            if (prepared !== preparedAudioRef.current || epoch !== playbackEpochRef.current || signal?.aborted) return
+            if (ready && player.playFrom(editorPosition.current, EDITOR_LEAD_SECONDS)) {
+              audio.playbackRate = 1
+              recordPlayback('play', editorPosition.current * 1000)
+              cancelAnimationFrame(animationRef.current)
+              setIsPlaying(true)
+              animationRef.current = requestAnimationFrame(tick)
+              return
+            }
           }
         }
         audio.playbackRate = playbackRate
         await audio.play()
         if (epoch !== playbackEpochRef.current || audio.paused) return
+        recordPlayback('play', audio.currentTime * 1000)
         cancelAnimationFrame(animationRef.current)
         if (audio.seeking || audio.readyState < HTMLMediaElement.HAVE_FUTURE_DATA || mediaWaitingRef.current) playbackClockRef.current.stop(audio.currentTime * 1000)
         else playbackClockRef.current.start(audio.currentTime * 1000, performance.now(), audio.playbackRate, { waitForProgress: true })
         setIsPlaying(true)
         animationRef.current = requestAnimationFrame(tick)
       } catch {
+        if (epoch !== playbackEpochRef.current || signal?.aborted) return
         setIsPlaying(false)
         showToast(text('音频无法播放，请重新选择文件', 'Audio could not be played; select the file again'))
       }
@@ -774,9 +903,10 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     const queued = playbackQueueRef.current.then(toggle, toggle)
     playbackQueueRef.current = queued.catch(() => undefined)
     return queued
-  }, [audioUrl, showToast, tick])
+  }, [audioUrl, recordPlayback, showToast, stopPlayback, tick])
 
   useEffect(() => () => {
+    editorSignal.current?.removeEventListener('abort', stopPlayback)
     releasePreparedAudio()
     cancelAnimationFrame(animationRef.current); toastTimers.current.forEach(id => window.clearTimeout(id))
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current)
@@ -785,10 +915,11 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     webCoverUrlsRef.current.clear()
   }, [])
   const value = useMemo<ChartContextValue>(() => ({
-    improvising, setImprovising, chart, setChart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, audioRef, currentTime, isPlaying,
+    improvising, setImprovising, chart, setChart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, audioRef, downloadEditorTrace, editorOutput: preparedAudioRef.current?.output?.active ? preparedAudioRef.current.output : undefined, currentTime, isPlaying,
     historyLength: history.length, futureLength: future.length, toast,
+    detectCurrentBpm, detectingBpm: Boolean(bpmRequest),
     setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast,
-  }), [improvising, chart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, currentTime, isPlaying, history.length, future.length, toast, setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast])
+  }), [downloadEditorTrace, improvising, chart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, currentTime, isPlaying, history.length, future.length, toast, detectCurrentBpm, bpmRequest, setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, applyAiImport, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast])
   return <ChartContext.Provider value={value}>
     <audio ref={audioRef} src={audioUrl || undefined} preload="auto" onLoadedMetadata={(event) => {
       if (event.currentTarget.currentSrc === preparedAudioRef.current?.url) return
@@ -835,16 +966,18 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
       }
     }} onPlay={() => setIsPlaying(true)} onPause={(event) => {
       // pause is queued by the browser and may arrive after playback resumed.
-      if (!event.currentTarget.paused) return
+      if (preparedAudioRef.current?.output?.active || !event.currentTarget.paused) return
       cancelAnimationFrame(animationRef.current)
       playbackClockRef.current.stop(event.currentTarget.currentTime * 1000)
       setIsPlaying(false)
-    }} onEnded={() => {
+    }} onEnded={(event) => {
+      if (preparedAudioRef.current?.output?.active || !event.currentTarget.ended) return
+      editorPosition.current = 0
       playbackClockRef.current.stop(chart.duration)
       setIsPlaying(false); setCurrentTimeState(chart.duration); cancelAnimationFrame(animationRef.current)
     }} />
     {children}
-    {bpmRequest && <BpmDetectionDialog key={bpmRequest.sequence} url={bpmRequest.url} onUnavailable={unavailableBpm} onApply={(bpm) => {
+    {bpmRequest && <BpmDetectionDialog key={bpmRequest.sequence} url={bpmRequest.url} onDismiss={dismissBpm} onUnavailable={unavailableBpm} onApply={(bpm) => {
       if (activeIdRef.current !== bpmRequest.id || audioImportSequence.current !== bpmRequest.sequence) return
       commitEdit((previous) => ({ ...previous, bpm }))
       showToast(text(bpmDetectionCopy.applied.zh, bpmDetectionCopy.applied.en))

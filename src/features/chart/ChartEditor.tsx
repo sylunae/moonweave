@@ -8,7 +8,7 @@ import { usePreferences } from '@/app/preferences'
 import { useI18n } from '@/app/i18n'
 import { GameButton } from '@/components/ui/game-controls'
 import { editorOverlapCopy, notePropertiesCopy } from '@/config/app'
-import { EDITOR_LANE_WIDTH, type Chart, type ChartNote, type ToolMode } from './types'
+import type { Chart, ChartNote, ToolMode } from './types'
 
 const LANE_COLORS = ['var(--editor-note-blue)', 'var(--editor-note-purple)', 'var(--editor-note-purple)', 'var(--editor-note-blue)']
 const TOUCH_DRAG_THRESHOLD = 8
@@ -49,8 +49,9 @@ const formatOverviewTime = (milliseconds: number) => {
   return `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`
 }
 
-export function ChartEditor({ ref, chart, laneWidthPercent = chart.settings.editorLaneWidthPercent ?? EDITOR_LANE_WIDTH.default, currentTime, subdivision, tool, redMode = false, holdStart, selectedIds, region, isPlaying, onSeek, onNotesChange, onHoldStart, onSelectionChange, onRegionLine, onRegionMove, onTempoLine, onEffectLine, onEffectEdit, onZoomChange, onSubdivisionChange }: EditorProps) {
+export function ChartEditor({ ref, chart, laneWidthPercent, currentTime, subdivision, tool, redMode = false, holdStart, selectedIds, region, isPlaying, onSeek, onNotesChange, onHoldStart, onSelectionChange, onRegionLine, onRegionMove, onTempoLine, onEffectLine, onEffectEdit, onZoomChange, onSubdivisionChange }: EditorProps) {
   const { preferences } = usePreferences()
+  const laneWidth = laneWidthPercent ?? preferences.editorLaneWidthPercent
   const { text } = useI18n()
   const laneRef = useRef<HTMLDivElement>(null)
   const [laneHeight, setLaneHeight] = useState(700)
@@ -405,7 +406,7 @@ export function ChartEditor({ ref, chart, laneWidthPercent = chart.settings.edit
           <time>{formatOverviewTime(timelineTime)} / {formatOverviewTime(chart.duration)}</time>
         </div>
       </aside>
-      <div className="editor-track-space" style={{ '--editor-lane-width': `${laneWidthPercent}%` } as React.CSSProperties}>
+      <div className="editor-track-space" style={{ '--editor-lane-width': `${laneWidth}%` } as React.CSSProperties}>
         <div className={`lane-editor ${tool === 'region' || tool === 'tempo' || tool === 'effect' ? 'region-mode' : ''}`} ref={laneRef}>
           <EffectMarkers effects={chart.effects} from={visibleRange.from} to={visibleRange.to} height={laneHeight} yAt={yAt} onEdit={onEffectEdit} />
           {region && <div className="region-overlay" style={{ top: yAt((region.end ?? region.start) + regionDelta), height: Math.max(2, (scrollPositionAtTime(chart, (region.end ?? region.start) + regionDelta) - scrollPositionAtTime(chart, region.start + regionDelta)) / 1000 * pps) }} />}

@@ -3,6 +3,7 @@ import { readEncodedAudio } from '../chart/detectBpm'
 const MAX_DURATION_SECONDS = 180
 const MAX_DECODED_BYTES = 72 * 1024 * 1024
 const READY_WAIT_MS = 500
+
 const MAX_OUTPUT_INTERPOLATION_SECONDS = 0.025
 
 export const canBufferDuration = (duration: number) => Number.isFinite(duration) && duration > 0 && duration <= MAX_DURATION_SECONDS
@@ -14,7 +15,7 @@ export class BufferedPlaytestAudio extends EventTarget {
   private preparation?: Promise<boolean>
   private preparationSignal?: AbortSignal
   private resuming?: Promise<void>
-  private buffer?: AudioBuffer
+  constructor(private buffer?: AudioBuffer, private readonly outputClock?: (context: AudioContext, stamp: AudioTimestamp | undefined, now: number) => number) { super() }
   private source?: AudioBufferSourceNode
   private position = 0
   private startedAt = 0
@@ -29,11 +30,27 @@ export class BufferedPlaytestAudio extends EventTarget {
   get ended() { return this.finished }
   get readyState() { return this.context?.state === 'running' ? 4 : 0 }
 
+  clockSample() {
+    const context = this.context
+    if (!context || !this.outputClock) return
+    const stamp = context.getOutputTimestamp?.()
+    const now = performance.now()
+    return {
+      state: context.state, renderMs: context.currentTime * 1000,
+      sourceStartMs: this.startedAt * 1000, sourceOffsetMs: this.position * 1000,
+      stampAgeMs: stamp?.performanceTime ? now - stamp.performanceTime : null,
+      stampMs: stamp?.contextTime === undefined ? null : stamp.contextTime * 1000,
+      outputMs: this.outputClock(context, stamp, now) * 1000,
+      outputLatencyMs: (context.outputLatency ?? 0) * 1000, baseLatencyMs: (context.baseLatency ?? 0) * 1000,
+    }
+  }
+
   // Includes the scheduled lead-in, so the approach and the song share an output clock.
   get timelineTime() {
     const context = this.context
     if (!this.source || !context || context.state !== 'running') return this.lastPosition
     const stamp = context.getOutputTimestamp?.()
+    if (this.outputClock) return this.position + (this.outputClock(context, stamp, performance.now()) - this.startedAt)
     const output = stamp?.performanceTime && stamp.contextTime !== undefined
       ? Math.min(context.currentTime, stamp.contextTime + Math.min(MAX_OUTPUT_INTERPOLATION_SECONDS, Math.max(0, (performance.now() - stamp.performanceTime) / 1000)))
       : context.currentTime - (context.baseLatency || 0) - (context.outputLatency || 0)

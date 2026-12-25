@@ -29,7 +29,7 @@ export function noteImportIssue(notes: ChartNote[], duration: number) {
   const ids = new Set<string>()
   for (const note of notes) {
     if (!note.id || ids.has(note.id)) return 'duplicate'
-    if (note.time >= duration || (note.endTime ?? note.time) > duration) return 'duration'
+    if (note.time < 0 || note.time >= duration || (note.endTime ?? note.time) > duration) return 'duration'
     ids.add(note.id)
   }
   return null

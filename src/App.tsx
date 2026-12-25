@@ -1,6 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { NAVIGATE_EVENT } from '@/app/navigation'
-import { isRouteId, type RouteId } from '@/config/app'
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react'
+import { NAVIGATE_EVENT, navigate } from '@/app/navigation'
+import { appConfig, isRouteId, type RouteId } from '@/config/app'
+import { AppNavigation } from '@/components/AppNavigation'
 import { EarlyAccessDialog } from '@/components/EarlyAccessDialog'
 import { PageLoader } from '@/components/PageLoader'
 import { TooltipProvider } from '@/components/ui/tooltip'
@@ -10,9 +11,11 @@ import { PlatformProvider } from '@/features/platform/PlatformProvider'
 const pages = {
   manage: lazy(() => import('@/pages/ChartManagementPage')),
   editor: lazy(() => import('@/pages/ChartEditorPage')),
-  playtest: lazy(() => import('@/pages/PlaytestPage')),
-} satisfies Record<RouteId, React.LazyExoticComponent<React.ComponentType<{ onSettings(): void; settingsOpen: boolean }>>>
-const SettingsDialog = lazy(() => import('@/components/SettingsDialog').then((module) => ({ default: module.SettingsDialog })))
+  profile: lazy(() => import('@/pages/ProfilePage')),
+  community: lazy(() => import('@/pages/CommunityPage')),
+}
+const PlaytestPage = lazy(() => import('@/pages/PlaytestPage'))
+const SettingsPage = lazy(() => import('@/pages/SettingsPage'))
 
 function initialRoute(): RouteId {
   const value = new URLSearchParams(window.location.search).get('page')
@@ -46,12 +49,10 @@ function DismissBootSplash() {
 }
 
 export default function App({ showEarlyAccessNotice }: { showEarlyAccessNotice: boolean }) {
-  const [route, setRoute] = useState<RouteId>(initialRoute)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [settingsMounted, setSettingsMounted] = useState(false)
-  const settingsTrigger = useRef<HTMLElement | null>(null)
-  const [pageScrolled, setPageScrolled] = useState(false)
-  const Page = useMemo(() => pages[route], [route])
+  const [{ route, settingsFromPlay, playFromEditor }, setLocation] = useState(() => ({
+    route: initialRoute(), settingsFromPlay: false, playFromEditor: false,
+  }))
+  const Page = route === 'playtest' || route === 'settings' ? null : pages[route]
   const hasAppTitlebar = Boolean(window.sylunae)
 
   useEffect(() => {
@@ -63,45 +64,43 @@ export default function App({ showEarlyAccessNotice }: { showEarlyAccessNotice: 
     }
     syncRouteUrl()
     window.addEventListener('popstate', syncRouteUrl)
-    setPageScrolled(false)
     return () => window.removeEventListener('popstate', syncRouteUrl)
   }, [route])
 
   useEffect(() => {
-    const navigate = (event: Event) => setRoute((event as CustomEvent<RouteId>).detail)
-    window.addEventListener(NAVIGATE_EVENT, navigate)
-    return () => window.removeEventListener(NAVIGATE_EVENT, navigate)
+    const onNavigate = (event: Event) => {
+      const next = (event as CustomEvent<RouteId>).detail
+      setLocation((current) => current.route === next ? current : {
+        route: next,
+        settingsFromPlay: next === 'settings' && current.route === 'playtest',
+        playFromEditor: next === 'playtest' && !current.settingsFromPlay
+          ? current.route === 'editor'
+          : current.playFromEditor,
+      })
+    }
+    window.addEventListener(NAVIGATE_EVENT, onNavigate)
+    return () => window.removeEventListener(NAVIGATE_EVENT, onNavigate)
   }, [])
 
-  const openSettings = useCallback(() => {
-    settingsTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    setSettingsMounted(true)
-    setSettingsOpen(true)
-  }, [])
-
-  const restoreSettingsFocus = useCallback((event: Event) => {
-    if (!settingsTrigger.current?.isConnected) return
-    event.preventDefault()
-    settingsTrigger.current.focus()
-  }, [])
+  const showNavigation = !settingsFromPlay && route !== 'editor' && route !== 'playtest'
 
   return <TooltipProvider><ChartProvider><PlatformProvider>
     <div className={`app-shell${hasAppTitlebar ? ' has-app-titlebar' : ''}`}>
-      {hasAppTitlebar && route !== 'playtest' && <header className={`app-titlebar${pageScrolled ? ' scrolled' : ''}`}><div className="app-titlebar-drag" /><span>MOONWEAVE · CHART STUDIO</span></header>}
-      <main className={`content-shell route-${route}`} onScroll={(event) => setPageScrolled(event.currentTarget.scrollTop > 0)}>
+      {hasAppTitlebar && route !== 'playtest' && <header className="app-titlebar"><div className="app-titlebar-drag" /><span>{appConfig.titlebar}</span></header>}
+      {showNavigation && <AppNavigation route={route} />}
+      {(route === 'playtest' || settingsFromPlay) && <main className="content-shell route-playtest" hidden={settingsFromPlay}>
         <Suspense fallback={<PageLoader />}>
-          <Page onSettings={openSettings} settingsOpen={settingsOpen} />
+          <PlaytestPage fromEditor={playFromEditor} onSettings={() => navigate('settings')} settingsOpen={settingsFromPlay} />
           <DismissBootSplash />
         </Suspense>
-      </main>
+      </main>}
+      {route !== 'playtest' && <main className={`content-shell route-${route}`} key={route}>
+        <Suspense fallback={<PageLoader />}>
+          {Page ? <Page /> : <SettingsPage onBackToPlay={settingsFromPlay ? () => navigate('playtest') : undefined} />}
+          <DismissBootSplash />
+        </Suspense>
+      </main>}
       {showEarlyAccessNotice && <EarlyAccessDialog />}
-      <Suspense fallback={null}>{settingsMounted && <SettingsDialog
-        key={route === 'playtest' ? 'play' : 'general'}
-        initialSection={route === 'playtest' ? 'play' : 'appearance'}
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        onCloseAutoFocus={restoreSettingsFocus}
-      />}</Suspense>
     </div>
   </PlatformProvider></ChartProvider></TooltipProvider>
 }

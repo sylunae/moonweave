@@ -9,6 +9,7 @@ import { useChart } from './ChartProvider'
 import { chartPackageAccept } from './chartPackage'
 import { activeTrackId, chartTrackLabel, chartTracks } from './chartTracks'
 import { noteImportIssue, readNoteSource } from './noteImport'
+import { remapBeatTime } from './tempoMap'
 import type { Chart } from './types'
 
 export default function NoteImportDialog({ onClose, onApplied }: { onClose(): void; onApplied(): void }) {
@@ -17,6 +18,7 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
   const targetId = activeTrackId(chart)
   const [file, setFile] = useState<{ name: string; chart: Chart } | null>(null)
   const [selection, setSelection] = useState<number>()
+  const [alignment, setAlignment] = useState('time')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const input = useRef<HTMLInputElement>(null)
@@ -34,10 +36,18 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
     ?? sources.find(option => option.id === activeTrackId(source) && option.notes.length > 0)
     ?? sources.find(option => option.notes.length > 0)
     ?? sources[0]
-  const notes = selected?.notes
+  const notes = useMemo(() => {
+    if (!file || alignment !== 'beat') return selected?.notes
+    const mapTime = (time: number) => remapBeatTime(file.chart, chart, time)
+    return selected?.notes.map((note) => ({
+      ...note,
+      time: mapTime(note.time),
+      ...(note.endTime === undefined ? {} : { endTime: mapTime(note.endTime) }),
+    }))
+  }, [alignment, chart, file, selected?.notes])
   const issue = useMemo(() => notes ? noteImportIssue(notes, chart.duration) : null, [notes, chart.duration])
   const issueText = (code: 'duration' | 'duplicate' | 'stale') => ({
-    duration: text('有音符超出当前谱面的时长。', 'Some notes fall outside the current chart duration.'),
+    duration: text('对齐后有音符超出当前谱面的时间范围。', 'Some aligned notes fall outside the current chart duration.'),
     duplicate: text('来源含有缺失或重复的音符 ID。', 'The source has missing or duplicate note IDs.'),
     stale: text('目标谱面已变化，请重新打开导入。', 'The target chart changed. Reopen the import dialog.'),
   }[code])
@@ -77,7 +87,7 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
     <DialogContent showCloseButton={!busy}>
       <DialogHeader>
         <DialogTitle>{text(noteImportTitle.zh, noteImportTitle.en)}</DialogTitle>
-        <DialogDescription>{text('导入将替换当前谱面的音符，保留原有时间位置。', 'Import replaces the current chart’s notes using their original timestamps.')}</DialogDescription>
+        <DialogDescription>{text('导入将替换当前谱面的音符，可撤销。', 'Import replaces the current chart’s notes. You can undo this edit.')}</DialogDescription>
       </DialogHeader>
       <div className="flex flex-col gap-3 text-sm">
         <div className="flex flex-wrap gap-2">
@@ -94,6 +104,11 @@ export default function NoteImportDialog({ onClose, onApplied }: { onClose(): vo
           options={sources.map(option => [String(option.id), `${option.name} · ${text(`${option.notes.length} 个音符`, `${option.notes.length} notes`)}`])}
           onValueChange={value => { setSelection(Number(value)); setError('') }} />
           : <p>{text('这首曲子暂无其他谱面。', 'This song has no other charts.')}</p>}
+        {file && selected && <GameSelect label={text('音符对齐方式', 'Note alignment')} disabled={busy} value={alignment}
+          options={[
+            ['time', text('保留原始时间', 'Keep original times')],
+            ['beat', text('按节拍对齐（从第 0 拍起）', 'Align from beat zero')],
+          ]} onValueChange={setAlignment} />}
         {selected && !notes?.length && <p>{text('所选谱面没有音符。', 'The selected chart has no notes.')}</p>}
         {(error || issue) && <p role="alert" className="text-destructive">{error || (issue && issueText(issue))}</p>}
       </div>

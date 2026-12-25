@@ -1,0 +1,94 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { useState, type ReactNode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import App from '@/App'
+import { PreferencesProvider } from '@/app/preferences'
+import { appConfig, isRouteId } from '@/config/app'
+
+vi.mock('@/features/chart/ChartProvider', () => ({ ChartProvider: ({ children }: { children: ReactNode }) => children }))
+vi.mock('@/pages/ChartManagementPage', () => ({ default: () => <h1>Chart library</h1> }))
+vi.mock('@/pages/PlaytestPage', () => ({
+  default: function Playtest({ onSettings }: { onSettings: () => void }) {
+    const [paused, setPaused] = useState(false)
+    return paused ? <button onClick={onSettings}>Play options</button> : <button onClick={() => setPaused(true)}>Pause play</button>
+  },
+}))
+
+beforeEach(() => {
+  window.history.replaceState(null, '', '/')
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ language: 'zh' }), setItem: vi.fn() })
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function renderApp() {
+  return render(<PreferencesProvider><App showEarlyAccessNotice={false} /></PreferencesProvider>)
+}
+
+describe('application navigation', () => {
+  it('recognizes public and hidden application routes', () => {
+    expect(['profile', 'manage', 'community', 'settings', 'editor', 'playtest'].every(isRouteId)).toBe(true)
+    expect(isRouteId('unknown')).toBe(false)
+    expect(['home', 'uploads', 'constructor'].some(isRouteId)).toBe(false)
+  })
+
+  it('orders the four primary destinations the same way on desktop and mobile', () => {
+    expect(Object.keys(appConfig.navigation)).toEqual(['profile', 'manage', 'community', 'settings'])
+    expect(Object.values(appConfig.navigation).map((item) => item.label.zh)).toEqual(['头像', '谱面', '社区', '设置'])
+  })
+
+  it('opens the empty destinations and exposes settings as a page', async () => {
+    renderApp()
+    const nav = screen.getByRole('navigation', { name: '主导航' })
+
+    fireEvent.click(within(nav).getByRole('button', { name: '头像' }))
+    expect((await screen.findByRole('region', { name: '头像' })).childElementCount).toBe(0)
+    expect(within(nav).getByRole('button', { name: '头像', current: 'page' })).toBeTruthy()
+
+    fireEvent.click(within(nav).getByRole('button', { name: '社区' }))
+    expect((await screen.findByRole('region', { name: '社区' })).childElementCount).toBe(0)
+
+    fireEvent.click(within(nav).getByRole('button', { name: '设置' }))
+    expect(await screen.findByRole('heading', { name: '设置' })).toBeTruthy()
+    const modules = within(screen.getByRole('navigation', { name: '设置模块' }))
+    const appearance = screen.getByRole('region', { name: '外观' })
+    const play = screen.getByRole('region', { name: '游玩' })
+    const scroll = appearance.parentElement!
+    expect(modules.getByRole('button', { name: '常规', current: 'location' })).toBeTruthy()
+    expect(play.parentElement).toBe(scroll)
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    Object.defineProperties(scroll, { clientHeight: { value: 300 }, scrollHeight: { value: 1800 } })
+    Object.defineProperty(appearance, 'offsetTop', { value: 200 })
+    Object.defineProperty(play, 'offsetTop', { value: 1100 })
+    Object.defineProperty(screen.getByRole('region', { name: '关于' }), 'offsetTop', { value: 1650 })
+
+    fireEvent.click(modules.getByRole('button', { name: '游玩' }))
+    expect(scroll.scrollTop).toBe(1100)
+    expect(modules.getByRole('button', { name: '游玩', current: 'location' })).toBeTruthy()
+    expect(screen.getByRole('region', { name: '外观' })).toBe(appearance)
+
+    fireEvent.scroll(scroll, { target: { scrollTop: 350 } })
+    expect(modules.getByRole('button', { name: '外观', current: 'location' })).toBeTruthy()
+    fireEvent.scroll(scroll, { target: { scrollTop: 1500 } })
+    expect(modules.getByRole('button', { name: '关于', current: 'location' })).toBeTruthy()
+  })
+
+  it('returns from play settings to the same paused session', async () => {
+    window.history.replaceState(null, '', '/?page=playtest')
+    renderApp()
+    fireEvent.click(await screen.findByRole('button', { name: 'Pause play' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Play options' }))
+
+    expect(await screen.findByRole('button', { name: '游玩', current: 'location' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Play options' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '返回试玩' }))
+    expect(screen.getByRole('button', { name: 'Play options' })).toBeTruthy()
+  })
+})

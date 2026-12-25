@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { ChartProvider, useChart } from '@/features/chart/ChartProvider'
+import * as decoding from '@/features/chart/detectBpm'
 import * as editorAudio from '@/features/chart/editorAudio'
 
 const dependencies = vi.hoisted(() => ({ setPreferences: vi.fn() }))
@@ -23,7 +24,7 @@ it('starts MP3 playback at the latest seek and reuses the PCM source after a bac
   let resolve!: (url: string) => void
   const ready = new Promise<string>(done => { resolve = done })
   const dispose = vi.fn()
-  const cache = vi.spyOn(editorAudio, 'cacheEditorAudio').mockReturnValue({ ready, url: 'blob:pcm', dispose })
+  const cache = vi.spyOn(editorAudio, 'cacheEditorAudio').mockReturnValue({ ready, output: undefined, url: 'blob:pcm', dispose })
   let paused = true
   const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(async () => { paused = false })
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => { paused = true })
@@ -224,4 +225,92 @@ it('stays synchronized across repeated pause, seek, resume, buffering and delaye
     element.remove(); URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke
     vi.restoreAllMocks(); vi.unstubAllGlobals()
   }
+})
+
+it('anchors repeated 207 BPM seeks to audible samples even when the media element reports a stale time', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+  let frame!: FrameRequestCallback
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1 })
+  vi.stubGlobal('cancelAnimationFrame', vi.fn())
+  const originalCreate = URL.createObjectURL, originalRevoke = URL.revokeObjectURL
+  URL.createObjectURL = vi.fn().mockReturnValueOnce('blob:original').mockReturnValue('blob:decoded')
+  URL.revokeObjectURL = vi.fn()
+  const starts: number[] = []
+  const stop = vi.fn()
+  vi.spyOn(performance, 'now').mockReturnValue(1000)
+  let renderTime = 10, outputTime = 9.92, stampAge = 0
+  const close = vi.fn(async () => {})
+  vi.stubGlobal('AudioContext', class {
+    state = 'running'
+    get currentTime() { return renderTime }
+    getOutputTimestamp() { return { contextTime: outputTime - stampAge / 1000, performanceTime: performance.now() - stampAge } }
+    close = close
+    createBufferSource() {
+      return { connect: vi.fn(), disconnect: vi.fn(), stop, start: (_when: number, offset: number) => starts.push(offset) }
+    }
+  })
+  const decode = vi.fn(async () => ({
+    duration: 190.072479, numberOfChannels: 1, length: 16, sampleRate: 48000,
+    getChannelData: () => new Float32Array(16),
+  }))
+  vi.stubGlobal('OfflineAudioContext', class { decodeAudioData = decode })
+  vi.spyOn(decoding, 'readEncodedAudio').mockResolvedValue(new ArrayBuffer(1))
+  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue()
+  vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const root = createRoot(document.createElement('div'))
+  let context: ReturnType<typeof useChart>
+  function Harness() { context = useChart(); return null }
+  const lifetime = new AbortController()
+  const toggle = () => context!.togglePlay(1, 4, lifetime.signal)
+  try {
+    await act(async () => root.render(<ChartProvider><Harness /></ChartProvider>))
+    await act(async () => context!.setChart(c => ({ ...c, audioName: 'test.mp3', bpm: 207, offset: 180, duration: 190072.479 })))
+    const audio = context!.audioRef.current!
+    Object.defineProperty(audio, 'currentTime', { get: () => 77, set: () => {} })
+    const chart = context!.chart
+    for (const [target, age] of [[124125, 125], [55250, -60], [161500, 0], [2498.84, 140]]) {
+      await act(async () => context!.setCurrentTime(target))
+      await act(async () => toggle())
+      expect(starts.at(-1)).toBeCloseTo(target / 1000, 6)
+      await act(async () => {
+        audio.dispatchEvent(new Event('pause'))
+        audio.dispatchEvent(new Event('seeked'))
+        frame(0)
+      })
+      expect(context!.isPlaying).toBe(true)
+      expect(context!.currentTime).toBeCloseTo(target)
+      // Old snapshots and future-dated output samples must describe the same playhead.
+      stampAge = age
+      renderTime += 0.25
+      outputTime = renderTime - 0.08
+      await act(async () => frame(0))
+      expect(context!.currentTime).toBeCloseTo(target + 140)
+      await act(async () => toggle())
+      const snapped = context!.currentTime
+      expect(Math.abs(snapped - target - 140)).toBeLessThan(37)
+      await act(async () => toggle())
+      expect(starts.at(-1)).toBeCloseTo(snapped / 1000, 6)
+      await act(async () => toggle())
+    }
+    await act(async () => toggle())
+    await act(async () => context!.setCurrentTime(30000))
+    expect(starts.at(-1)).toBe(30)
+    await act(async () => lifetime.abort())
+    expect(context!.isPlaying).toBe(false)
+    expect(stop).toHaveBeenCalledTimes(starts.length)
+    expect(play).not.toHaveBeenCalled()
+    expect(decode).toHaveBeenCalledTimes(1)
+    expect(context!.chart).toBe(chart)
+  } finally {
+    await act(async () => root.unmount())
+    URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke
+    vi.restoreAllMocks(); vi.unstubAllGlobals()
+  }
+})
+
+it('uses measured latency for missing or frozen timestamps and never projects beyond rendered samples', () => {
+  const clock = { currentTime: 12, baseLatency: 0.01, outputLatency: 0.12 } as AudioContext
+  expect(editorAudio.outputTimeAt(clock, { contextTime: 0, performanceTime: 0 }, 2000)).toBeCloseTo(11.87)
+  expect(editorAudio.outputTimeAt(clock, { contextTime: 7, performanceTime: 1000 }, 2000)).toBeCloseTo(11.87)
+  expect(editorAudio.outputTimeAt(clock, { contextTime: 11.96, performanceTime: 1850 }, 2000)).toBe(12)
 })

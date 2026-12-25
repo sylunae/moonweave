@@ -13,9 +13,9 @@ async function setup() {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   const element = document.createElement('div'); document.body.appendChild(element)
   const root = createRoot(element)
-  const onApply = vi.fn(), onUnavailable = vi.fn()
-  await act(async () => root.render(<BpmDetectionDialog url="blob:audio" onApply={onApply} onUnavailable={onUnavailable} />))
-  return { onApply, onUnavailable, cleanup: async () => { await act(async () => root.unmount()); element.remove() } }
+  const onApply = vi.fn(), onDismiss = vi.fn(), onUnavailable = vi.fn()
+  await act(async () => root.render(<BpmDetectionDialog url="blob:audio" onApply={onApply} onDismiss={onDismiss} onUnavailable={onUnavailable} />))
+  return { onApply, onDismiss, onUnavailable, cleanup: async () => { await act(async () => root.unmount()); element.remove() } }
 }
 
 it('offers half/double and only applies the confirmed value', async () => {
@@ -28,6 +28,7 @@ it('offers half/double and only applies the confirmed value', async () => {
     expect(document.querySelector('input')?.value).toBe('75')
     await act(async () => button('Apply BPM').click())
     expect(session.onApply).toHaveBeenCalledWith(75)
+    expect(session.onDismiss).toHaveBeenCalledOnce()
   } finally { await session.cleanup() }
 })
 
@@ -38,6 +39,7 @@ it('labels an uncertain result and allows ignoring it', async () => {
     expect(document.body.textContent).toContain('Uncertain BPM estimate')
     await act(async () => [...document.querySelectorAll('button')].find((node) => node.textContent === 'Ignore')!.click())
     expect(session.onApply).not.toHaveBeenCalled()
+    expect(session.onDismiss).toHaveBeenCalledOnce()
   } finally { await session.cleanup() }
 })
 

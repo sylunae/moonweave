@@ -1,5 +1,4 @@
-import { Library, Piano } from 'lucide-react'
-import type { LucideIcon } from 'lucide-react'
+import { Gamepad2, Info, Library, Palette, Settings, SlidersHorizontal, UserRound, UsersRound } from 'lucide-react'
 import { englishAppName } from './brand'
 
 export const earlyAccessCopy = {
@@ -16,6 +15,15 @@ export const earlyAccessCopy = {
 
 export const settingsCopy = {
   title: { zh: '设置', en: 'Settings' },
+  modules: { zh: '设置模块', en: 'Settings modules' },
+  backToPlay: { zh: '返回试玩', en: 'Back to playtest' },
+} as const
+
+export const settingsModules = {
+  general: { label: { zh: '常规', en: 'General' }, icon: SlidersHorizontal },
+  appearance: { label: { zh: '外观', en: 'Appearance' }, icon: Palette },
+  play: { label: { zh: '游玩', en: 'Play' }, icon: Gamepad2 },
+  about: { label: { zh: '关于', en: 'About' }, icon: Info },
 } as const
 
 export const chartImportCopy = {
@@ -95,6 +103,8 @@ export const improvisationCopy = {
   failed: { zh: '保存失败，演奏结果仍保留，请重试', en: 'Save failed. Your recording is retained; retry saving.' },
 } as const
 
+export const editorTraceCopy = { zh: '下载播放同步诊断', en: 'Download playback sync data' } as const
+
 export const editorEffects = {
   title: { zh: '特效', en: 'Effects' },
   scrollSpeed: { zh: '变速', en: 'Scroll speed' },
@@ -123,7 +133,16 @@ export const editorEffects = {
   back: { zh: '点击目标节拍线 · Esc 返回设置', en: 'Choose a beat line · Esc to return to settings' },
 } as const
 
+export const audioFileLocationCopy = {
+  title: { zh: '音频文件位置', en: 'Audio file location' },
+  loading: { zh: '正在查找音频文件…', en: 'Finding the audio file…' },
+  unavailable: { zh: '无法定位音频文件。', en: 'Could not locate the audio file.' },
+  reveal: { zh: '在文件夹中显示', en: 'Show in folder' },
+} as const
+
 export const bpmDetectionCopy = {
+  detect: { zh: '检测 BPM', en: 'Detect BPM' },
+  detecting: { zh: '正在检测 BPM…', en: 'Detecting BPM…' },
   analyzing: { zh: '音频已导入，正在检测 BPM…', en: 'Audio imported. Detecting BPM…' },
   title: { zh: '应用检测到的 BPM？', en: 'Apply detected BPM?' },
   uncertainTitle: { zh: 'BPM 检测结果不确定', en: 'Uncertain BPM estimate' },
@@ -140,7 +159,7 @@ export const bpmDetectionCopy = {
   applied: { zh: '已应用初始 BPM，可撤销', en: 'Initial BPM applied. You can undo this.' },
 } as const
 
-export type RouteId = 'manage' | 'editor' | 'playtest'
+export type RouteId = keyof typeof primaryNavigation | 'editor' | 'playtest'
 
 export const noteImportTitle = { zh: '导入音符', en: 'Import notes' }
 export const backgroundVideoPreviewCopy = {
@@ -208,33 +227,25 @@ export const aiChartCopy = {
   },
 } as const
 
-export interface NavigationItem {
-  id: Exclude<RouteId, 'playtest'>
-  label: { zh: string; en: string }
-  description: { zh: string; en: string }
-  icon: LucideIcon
-}
-
-export interface NavigationGroup {
-  items: NavigationItem[]
-}
+const primaryNavigation = {
+  profile: { label: { zh: '头像', en: 'Profile' }, icon: UserRound },
+  manage: { label: { zh: '谱面', en: 'Charts' }, icon: Library },
+  community: { label: { zh: '社区', en: 'Community' }, icon: UsersRound },
+  settings: { label: settingsCopy.title, icon: Settings },
+} as const
 
 export const appConfig = {
   name: import.meta.env.VITE_APP_NAME || '织月制谱',
   englishName: englishAppName,
   shortName: '织月制谱',
-  eyebrow: 'CHART STUDIO',
+  titlebar: `${englishAppName.toUpperCase()} · CHART STUDIO`,
   description: import.meta.env.VITE_APP_DESCRIPTION || '织月制谱（Moonweave Chart Editor）——支持桌面与网页的 4K 下落式谱面编辑和游玩工具。',
-  navigation: [{
-    items: [
-      { id: 'manage', label: { zh: '我的谱面', en: 'My Charts' }, description: { zh: '管理内部谱面库', en: 'Manage the local chart library' }, icon: Library },
-      { id: 'editor', label: { zh: '编辑器', en: 'Editor' }, description: { zh: '编辑当前谱面', en: 'Edit the current chart' }, icon: Piano },
-    ],
-  }] satisfies NavigationGroup[],
+  navigation: primaryNavigation,
+  navigationLabel: { zh: '主导航', en: 'Main navigation' },
 } as const
 
 export function isRouteId(value: string): value is RouteId {
-  return value === 'manage' || value === 'editor' || value === 'playtest'
+  return Object.hasOwn(primaryNavigation, value) || value === 'editor' || value === 'playtest'
 }
 
 export const playPauseCopy = {

@@ -1,4 +1,18 @@
+import { BufferedPlaytestAudio } from '../playtest/bufferedAudio'
 import { readEncodedAudio } from './detectBpm'
+
+// The two timestamp fields describe the same sample. Project the pair to
+// now, including negative deltas for hardware timestamps in the future.
+// Never extrapolate past rendered data or reuse a frozen device timestamp.
+export function outputTimeAt(context: AudioContext, stamp: AudioTimestamp | undefined, now: number) {
+  const rendered = context.currentTime
+  const age = (now - (stamp?.performanceTime ?? 0)) / 1000
+  if (stamp?.performanceTime && stamp.contextTime !== undefined && Number.isFinite(stamp.contextTime)
+    && Math.abs(age) <= 0.5 && stamp.contextTime <= rendered) {
+    return Math.min(rendered, stamp.contextTime + age)
+  }
+  return rendered - (context.baseLatency || 0) - (context.outputLatency || 0)
+}
 
 // PCM has a fixed byte offset per sample. A backwards seek lands on the
 // same samples even when the original MP3 has only a coarse VBR seek table.
@@ -43,26 +57,36 @@ export async function pcmWave(buffer: AudioBuffer, signal: AbortSignal) {
   return new Blob(parts, { type: 'audio/wav' })
 }
 
-export async function prepareEditorAudio(url: string, signal: AbortSignal) {
+async function prepareEditorAudio(url: string, signal: AbortSignal) {
   const encoded = await readEncodedAudio(url, signal)
   signal.throwIfAborted()
   const buffer = await new OfflineAudioContext(2, 1, 48000).decodeAudioData(encoded)
   signal.throwIfAborted()
-  return pcmWave(buffer, signal)
+  return buffer
 }
 
 export function cacheEditorAudio(source: string) {
   const controller = new AbortController()
   let url: string | undefined
-  const ready = prepareEditorAudio(source, controller.signal).then(blob => {
+  let output: BufferedPlaytestAudio | undefined
+  const ready = prepareEditorAudio(source, controller.signal).then(async buffer => {
+    // Keep the waveform for pitch-preserving slow playback. Bound the additional
+    // float buffer retained for sample-accurate normal-speed playback.
+    const blob = await pcmWave(buffer, controller.signal)
+    if (controller.signal.aborted) return
+    if (buffer.length * buffer.numberOfChannels * 4 <= 96 * 1024 * 1024) {
+      output = new BufferedPlaytestAudio(buffer, outputTimeAt)
+    }
     if (!controller.signal.aborted) url = URL.createObjectURL(blob)
     return url
-  }, () => undefined) // Unreadable or oversized inputs keep native playback.
+  }).catch(() => undefined) // Unreadable or oversized inputs keep native playback.
   return {
     ready,
+    get output() { return output },
     get url() { return url },
     dispose() {
       controller.abort()
+      output?.dispose()
       if (url) URL.revokeObjectURL(url)
     },
   }

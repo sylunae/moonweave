@@ -21,6 +21,7 @@ export interface Preferences {
   timingWindow: TimingWindow
   judgmentDisplay: 'lane' | 'center'
   judgmentLineHeight: number
+  editorLaneWidthPercent: number
   themePalettes: ThemePalettes
   particleAppearanceId: string | null
 }
@@ -30,6 +31,7 @@ export const SIDEBAR_MIN = 220
 export const SIDEBAR_MAX = 440
 export const SIDEBAR_COLLAPSED = 70
 export const SIDEBAR_COLLAPSE_THRESHOLD = 176
+export const EDITOR_LANE_WIDTH = { min: 50, max: 100, default: 75, step: 5 } as const
 
 export const defaultPreferences: Preferences = {
   schemaVersion: 1,
@@ -47,6 +49,7 @@ export const defaultPreferences: Preferences = {
   timingWindow: 'standard',
   judgmentDisplay: 'center',
   judgmentLineHeight: 200,
+  editorLaneWidthPercent: EDITOR_LANE_WIDTH.default,
   themePalettes: defaultThemePalettes,
   particleAppearanceId: null,
 }
@@ -77,6 +80,9 @@ export function normalizePreferences(input: unknown): Preferences {
   const judgmentLineHeight = typeof value.judgmentLineHeight === 'number' && Number.isFinite(value.judgmentLineHeight)
     ? Math.min(360, Math.max(100, value.judgmentLineHeight))
     : defaultPreferences.judgmentLineHeight
+  const editorLaneWidthPercent = typeof value.editorLaneWidthPercent === 'number' && Number.isFinite(value.editorLaneWidthPercent)
+    ? Math.min(EDITOR_LANE_WIDTH.max, Math.max(EDITOR_LANE_WIDTH.min, Math.round(value.editorLaneWidthPercent)))
+    : defaultPreferences.editorLaneWidthPercent
   return {
     schemaVersion: value.schemaVersion === 1 ? 1 : 0,
     language,
@@ -94,6 +100,7 @@ export function normalizePreferences(input: unknown): Preferences {
     timingWindow,
     judgmentDisplay: value.judgmentDisplay === 'lane' ? 'lane' : defaultPreferences.judgmentDisplay,
     judgmentLineHeight,
+    editorLaneWidthPercent,
     themePalettes: normalizeThemePalettes(value.themePalettes),
     particleAppearanceId: typeof value.particleAppearanceId === 'string' && value.particleAppearanceId.length <= 64
       ? value.particleAppearanceId : null,

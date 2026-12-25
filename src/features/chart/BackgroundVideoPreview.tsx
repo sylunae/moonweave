@@ -9,6 +9,7 @@ import { canPlayBackgroundVideo, syncBackgroundVideoTime } from '@/features/play
 type Props = {
   src: string
   audioRef: RefObject<HTMLAudioElement | null>
+  editorOutput?: EventTarget & Pick<HTMLAudioElement, 'currentTime' | 'paused' | 'ended' | 'readyState' | 'seeking' | 'playbackRate'>
   hasAudio: boolean
   currentTime: number
   duration: number
@@ -20,7 +21,7 @@ type Props = {
 }
 
 export function BackgroundVideoPreview({
-  src, audioRef, hasAudio, currentTime, duration, startTime, isPlaying, onTogglePlay, onSeek, onClose,
+  src, audioRef, editorOutput, hasAudio, currentTime, duration, startTime, isPlaying, onTogglePlay, onSeek, onClose,
 }: Props) {
   const { text } = useI18n()
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -31,7 +32,7 @@ export function BackgroundVideoPreview({
 
   useEffect(() => {
     const video = videoRef.current
-    const audio = audioRef.current
+    const audio = editorOutput ?? audioRef.current
     if (!audio || !video || failed) return
     let frame = 0
     let disposed = false
@@ -73,7 +74,7 @@ export function BackgroundVideoPreview({
       document.removeEventListener('visibilitychange', sync)
       if (!video.paused) video.pause()
     }
-  }, [audioRef, failed, src, startTime])
+  }, [audioRef, editorOutput, failed, src, startTime])
 
   const title = text(copy.title.zh, copy.title.en)
   const playLabel = isPlaying ? text('暂停', 'Pause') : text('播放', 'Play')

@@ -4,14 +4,14 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ChartProvider, useChart } from '@/features/chart/ChartProvider'
 
-const detection = vi.hoisted(() => ({ props: null as null | { url: string; onApply(bpm: number): void } }))
+const detection = vi.hoisted(() => ({ props: null as null | { url: string; onApply(bpm: number): void; onDismiss(): void } }))
 vi.mock('@/features/chart/BpmDetectionDialog', () => ({ BpmDetectionDialog: (props: typeof detection.props) => { detection.props = props; return null } }))
 vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ setPreferences: stableSetPreferences }), migrateLegacyChartPreferences: vi.fn() }))
 const stableSetPreferences = vi.fn()
 
 afterEach(() => { delete window.moonweave; vi.restoreAllMocks(); detection.props = null })
 
-async function setup() {
+async function setup(audioUrl = '') {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
   const original = {
@@ -22,7 +22,7 @@ async function setup() {
   }
   const api = {
     listCharts: vi.fn(async () => [{ id: 'test', title: 'Test' }]),
-    readChart: vi.fn(async () => ({ chart: original, audioUrl: '', backgroundUrl: '', coverUrl: '' })),
+    readChart: vi.fn(async () => ({ chart: original, audioUrl, backgroundUrl: '', coverUrl: '' })),
     writeChart: vi.fn(async () => ({ id: 'test', title: 'Test' })),
     chooseAudio: vi.fn(async () => ({ name: 'song.wav', audioPath: 'song.wav', url: 'moon-audio://library/song.wav' })),
   }
@@ -34,6 +34,26 @@ async function setup() {
   await act(async () => root.render(<ChartProvider><Harness /></ChartProvider>))
   return { api, get context() { return context! }, cleanup: async () => { await act(async () => root.unmount()) } }
 }
+
+it('can analyze a saved audio file again without importing or saving it', async () => {
+  const url = 'moon-audio://library/saved.mp3'
+  const session = await setup(url)
+  try {
+    expect(detection.props).toBeNull()
+    await act(async () => session.context.detectCurrentBpm())
+    expect(detection.props?.url).toBe(url)
+    expect(session.context.detectingBpm).toBe(true)
+    const first = detection.props!
+    await act(async () => first.onDismiss())
+    expect(session.context.detectingBpm).toBe(false)
+    await act(async () => session.context.detectCurrentBpm())
+    expect(detection.props).not.toBe(first)
+    expect(detection.props?.url).toBe(url)
+    expect(session.context.chart.bpm).toBe(120)
+    expect(session.api.chooseAudio).not.toHaveBeenCalled()
+    expect(session.api.writeChart).not.toHaveBeenCalled()
+  } finally { await session.cleanup() }
+})
 
 it('only applies BPM after confirmation, preserves timing and supports undo/redo', async () => {
   const session = await setup()
@@ -91,5 +111,20 @@ it('ignores a file picker result if the chart changed while it was open', async 
     await act(async () => { finish({ name: 'late.wav', audioPath: 'late.wav', url: 'moon-audio://library/late.wav' }); await pending })
     expect(session.context.chart.audioName).not.toBe('late.wav')
     expect(detection.props).toBeNull()
+  } finally { await session.cleanup() }
+})
+
+it('lets an in-progress audio replacement finish when manual detection is requested', async () => {
+  const session = await setup('moon-audio://library/saved.mp3')
+  try {
+    let finish!: (result: Awaited<ReturnType<typeof session.api.chooseAudio>>) => void
+    session.api.chooseAudio.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve }))
+    let pending!: Promise<void>
+    await act(async () => { pending = session.context.chooseAudio() })
+    await act(async () => session.context.detectCurrentBpm())
+    expect(detection.props).toBeNull()
+    await act(async () => { finish({ name: 'new.wav', audioPath: 'new.wav', url: 'moon-audio://library/new.wav' }); await pending })
+    expect(session.context.chart.audioName).toBe('new.wav')
+    expect(detection.props?.url).toBe('moon-audio://library/new.wav')
   } finally { await session.cleanup() }
 })

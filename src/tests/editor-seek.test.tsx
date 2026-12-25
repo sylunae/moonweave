@@ -5,7 +5,10 @@ import { expect, it, vi } from 'vitest'
 import { ChartEditor, type ChartEditorHandle } from '@/features/chart/ChartEditor'
 import { normalizeChart } from '@/features/chart/types'
 
-vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: { judgmentLineHeight: 200 } }) }))
+vi.mock('@/app/preferences', async (importOriginal) => {
+  const { defaultPreferences } = await importOriginal<typeof import('@/app/preferences')>()
+  return { usePreferences: () => ({ preferences: defaultPreferences }) }
+})
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (_zh: string, en: string) => en }) }))
 
 it('flushes wheel preview before transport changes and never commits the old timer afterward', async () => {

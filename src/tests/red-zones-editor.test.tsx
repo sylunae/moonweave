@@ -5,7 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ChartEditor } from '@/features/chart/ChartEditor'
 import { normalizeChart, type ChartNote, type ToolMode } from '@/features/chart/types'
 
-vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: { judgmentLineHeight: 200 } }) }))
+vi.mock('@/app/preferences', async (importOriginal) => {
+  const { defaultPreferences } = await importOriginal<typeof import('@/app/preferences')>()
+  return { usePreferences: () => ({ preferences: defaultPreferences }) }
+})
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (_zh: string, en: string) => en }) }))
 
 const notes = [

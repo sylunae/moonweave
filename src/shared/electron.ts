@@ -76,4 +76,5 @@ export interface MoonweaveAPI {
   importChart(): Promise<ManagedChart | null>
   exportChart(payload: { id: string; chart: Chart }): Promise<string | null>
   revealLibrary(): Promise<string>
+  audioFileLocation(id: string, reveal: boolean): Promise<string | null>
 }

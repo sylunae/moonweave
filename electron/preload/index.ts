@@ -53,4 +53,5 @@ contextBridge.exposeInMainWorld('moonweave', Object.freeze({
   importChart: () => ipcRenderer.invoke('library:import'),
   exportChart: (payload: unknown) => ipcRenderer.invoke('library:export', payload),
   revealLibrary: () => ipcRenderer.invoke('library:reveal'),
+  audioFileLocation: (id: string, reveal: boolean) => ipcRenderer.invoke('library:audio-location', id, reveal),
 }))

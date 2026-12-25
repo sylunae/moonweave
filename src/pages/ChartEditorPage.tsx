@@ -1,7 +1,7 @@
 import { EffectsModule, useEffectsEditor } from '@/features/chart/effects/EffectsModule'
-import { normalizeEffects, type ChartEffect } from '@/features/chart/effects/scrollSpeed'
+import { normalizeEffects } from '@/features/chart/effects/scrollSpeed'
 import { shiftChartOffset } from '@/features/chart/editHistory'
-import { aiChartCopy, backgroundVideoPreviewCopy, editorEffects, improvisationCopy, noteImportTitle, notePropertiesCopy, redZoneCopy } from '@/config/app'
+import { aiChartCopy, backgroundVideoPreviewCopy, bpmDetectionCopy, editorEffects, editorTraceCopy, improvisationCopy, noteImportTitle, notePropertiesCopy, redZoneCopy } from '@/config/app'
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import {
   ArrowLeft, BookOpen, ClipboardPaste, Copy, FlipHorizontal2, Gamepad2, Gauge, ImagePlus,
@@ -11,7 +11,7 @@ import {
 import { navigate } from '@/app/navigation'
 import { isTouchWeb, useMobileBack } from '@/app/mobileBack'
 import { useI18n } from '@/app/i18n'
-import { usePreferences } from '@/app/preferences'
+import { EDITOR_LANE_WIDTH, usePreferences } from '@/app/preferences'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { GameButton } from '@/components/ui/game-controls'
@@ -19,13 +19,15 @@ import { Input } from '@/components/ui/input'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from '@/components/ui/sheet'
 import { Slider } from '@/components/ui/slider'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { AudioFileLocation } from '@/features/chart/AudioFileLocation'
 import { BackgroundVideoPreview } from '@/features/chart/BackgroundVideoPreview'
 import { ChartEditor, type ChartEditorHandle } from '@/features/chart/ChartEditor'
 import { useChart } from '@/features/chart/ChartProvider'
+import { copyChartSelection, mapChartSelection, readChartClipboard } from '@/features/chart/chartClipboard'
 import { ChartTrackFields } from '@/features/chart/ChartTrackFields'
 import { activeTrackId } from '@/features/chart/chartTracks'
 import { adjacentBeatLine, bpmAtTime, retimeInitialBpm, snapToBeatLine } from '@/features/chart/tempoMap'
-import { EDITOR_LANE_WIDTH, type ChartNote, type ToolMode } from '@/features/chart/types'
+import type { ChartNote, ToolMode } from '@/features/chart/types'
 
 const SUBDIVISIONS = [2, 3, 4, 6, 8, 12, 16, 24, 32] as const
 const AiChartDialog = lazy(() => import('@/features/chart/ai/AiChartDialog'))
@@ -67,10 +69,11 @@ const playCopyConfirmation = () => {
 export default function ChartEditorPage() {
   const { text } = useI18n()
   const {
-    chart, setChart, setImprovising, commitEdit, activeChartId, storageStatus, audioRef, audioUrl, backgroundUrl, coverUrl, currentTime, setCurrentTime, setPlaybackRate,
+    chart, setChart, setImprovising, commitEdit, activeChartId, storageStatus, audioRef, editorOutput, downloadEditorTrace, audioUrl, backgroundUrl, coverUrl, currentTime, setCurrentTime, setPlaybackRate,
     isPlaying, historyLength, futureLength, commitNotes, undo, redo, flushActiveChart, togglePlay,
-    chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, showToast,
+    chooseAudio, detectCurrentBpm, detectingBpm, chooseBackground, removeBackground, chooseCover, removeCover, showToast,
   } = useChart()
+  const locateAudioFile = window.sylunae?.platform === 'electron' ? window.moonweave?.audioFileLocation : undefined
   const leaveEditor = () => { void flushActiveChart().finally(() => navigate('manage')) }
   useMobileBack(true, activeChartId ? leaveEditor : () => navigate('manage'))
   const { preferences, setPreferences } = usePreferences()
@@ -115,13 +118,13 @@ export default function ChartEditorPage() {
     setSelectedIds(ids)
   }, [])
   const [region, setRegion] = useState<{ start: number; end: number | null } | null>(null)
-  const [clipboard, setClipboard] = useState<{ start: number; notes: ChartNote[]; effects: ChartEffect[] } | null>(null)
+  const [clipboard, setClipboard] = useState(readChartClipboard)
   const [actionFeedback, setActionFeedback] = useState<{ id: number; tone: 'action' | 'empty' | 'ready'; title: string; detail: string } | null>(null)
   const feedbackTimerRef = useRef(0)
   const feedbackIdRef = useRef(0)
   const [openSheet, setOpenSheet] = useState<'info' | 'tempo' | 'settings' | 'playtest' | null>(null)
   const [laneWidthPreview, setLaneWidthPreview] = useState<number | null>(null)
-  const laneWidth = laneWidthPreview ?? chart.settings.editorLaneWidthPercent ?? EDITOR_LANE_WIDTH.default
+  const laneWidth = laneWidthPreview ?? preferences.editorLaneWidthPercent
   const [tempoTime, setTempoTime] = useState<number | null>(null)
   const [tempoDraft, setTempoDraft] = useState('')
   const [bpmDraft, setBpmDraft] = useState(String(chart.bpm))
@@ -182,26 +185,21 @@ export default function ChartEditorPage() {
   }, [chart.notes, redMode, region, selectNotes])
   const copySelection = useCallback(() => {
     if (!canCopy) return
-    const start = [...selectedNotes, ...regionEffects].reduce((earliest, item) => Math.min(earliest, item.time), Infinity)
-    setClipboard({ start, notes: selectedNotes, effects: regionEffects })
+    const regionStart = region?.end != null ? region.start : undefined
+    setClipboard(copyChartSelection(activeChartId, chart, selectedNotes, regionEffects, regionStart, subdivision))
     setSelectedIds(new Set()); setRegion(null); setTool('note')
     playCopyConfirmation()
     showEditorFeedback(text('已复制到粘贴板', 'Copied to clipboard'), regionEffects.length
       ? text(`已复制 ${selectedNotes.length} 个音符、${regionEffects.length} 个变速。`, `Copied ${selectedNotes.length} notes and ${regionEffects.length} speed effects.`)
       : text(`已复制 ${selectedNotes.length} 个音符。`, `Copied ${selectedNotes.length} notes.`))
-  }, [canCopy, regionEffects, selectedNotes, showEditorFeedback, text])
+  }, [activeChartId, canCopy, chart, region, regionEffects, selectedNotes, showEditorFeedback, subdivision, text])
   const pasteClipboard = useCallback((time: number) => {
     if (!clipboard) return
-    const delta = time - clipboard.start
-    const shift = <T extends ChartNote | ChartEffect,>(item: T): T => ({
-      ...item, id: crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, time: item.time + delta,
-      ...(item.endTime === undefined ? {} : { endTime: item.endTime + delta }),
-    })
-    if ([...clipboard.notes, ...clipboard.effects].some((item) => item.time + delta < 0 || (item.endTime ?? item.time) + delta > chart.duration)) {
+    const mapped = mapChartSelection(clipboard, activeChartId, chart, time, subdivision)
+    if (!mapped) {
       showEditorFeedback(text('无法粘贴到这里', 'Cannot paste here'), text('目标位置超出谱面时长，请选择另一条节拍线。', 'The target is outside the chart duration. Choose another beat line.'), 'empty'); return
     }
-    const pasted = clipboard.notes.map(shift)
-    const pastedEffects = clipboard.effects.map(shift)
+    const { notes: pasted, effects: pastedEffects } = mapped
     if (pastedEffects.length) {
       const candidates = [...chart.effects, ...pastedEffects]
       const effects = normalizeEffects(candidates)
@@ -214,9 +212,9 @@ export default function ChartEditorPage() {
     setSelectedIds(new Set(pasted.map((note) => note.id))); setRegion(null); setTool('note')
     if (pastedEffects.length) showEditorFeedback(text('已粘贴选区内容', 'Region contents pasted'), text(`已粘贴 ${pasted.length} 个音符、${pastedEffects.length} 个变速。`, `Pasted ${pasted.length} notes and ${pastedEffects.length} speed effects.`))
     else showEditorFeedback(text('已粘贴音符', 'Notes pasted'), text(`${pasted.length} 个音符已粘贴并保持选中。`, `${pasted.length} notes pasted and kept selected.`))
-  }, [chart.duration, chart.effects, chart.notes, clipboard, commitEdit, commitNotes, showEditorFeedback, text])
+  }, [activeChartId, chart, clipboard, commitEdit, commitNotes, showEditorFeedback, subdivision, text])
   const pasteAtCurrentBeat = useCallback(() => {
-    pasteClipboard(snapToBeatLine(chart, currentTime, subdivision))
+    pasteClipboard(snapToBeatLine(chart, editorRef.current?.flushSeek() ?? currentTime, subdivision))
   }, [chart, currentTime, pasteClipboard, subdivision])
   const mirrorSelection = useCallback(() => {
     if (!selectedNotes.length) return
@@ -359,7 +357,7 @@ export default function ChartEditorPage() {
         <div className="editor-canvas">
           <ChartEditor
             ref={editorRef}
-            laneWidthPercent={laneWidth}
+            laneWidthPercent={laneWidthPreview ?? undefined}
             chart={chart} currentTime={currentTime} subdivision={subdivision} tool={tool} redMode={redMode} holdStart={holdStart}
             selectedIds={selectedIds} region={region} isPlaying={isPlaying} onSeek={setCurrentTime}
             onNotesChange={commitNotes} onHoldStart={setHoldStart} onSelectionChange={selectNotes}
@@ -372,7 +370,7 @@ export default function ChartEditorPage() {
         </div>
         {videoPreviewChartId === activeChartId && chart.backgroundType === 'video' && backgroundUrl && (
           <BackgroundVideoPreview
-            key={backgroundUrl} src={backgroundUrl} audioRef={audioRef} hasAudio={Boolean(audioUrl)}
+            key={backgroundUrl} src={backgroundUrl} audioRef={audioRef} editorOutput={editorOutput} hasAudio={Boolean(audioUrl)}
             currentTime={currentTime} duration={chart.duration} startTime={chart.backgroundVideoStartTime} isPlaying={isPlaying}
             onTogglePlay={() => void toggleEditorPlay()}
             onSeek={(time) => { editorRef.current?.flushSeek(); setCurrentTime(time) }}
@@ -445,7 +443,9 @@ export default function ChartEditorPage() {
                 <span><strong>{chart.audioName || text('上传音频文件', 'Upload audio file')}</strong><small>{text('MP3、WAV、OGG、M4A 或 FLAC', 'MP3, WAV, OGG, M4A, or FLAC')}</small></span>
                 <b>{chart.audioName ? text('替换', 'Replace') : text('上传', 'Upload')}</b>
               </button>
+              {audioUrl && <Button type="button" variant="outline" size="sm" disabled={detectingBpm} onClick={detectCurrentBpm}>{text(bpmDetectionCopy.detect.zh, bpmDetectionCopy.detect.en)}</Button>}
             </div>
+            {locateAudioFile && activeChartId && chart.audioPath && <AudioFileLocation key={`${activeChartId}:${chart.audioPath}`} chartId={activeChartId} locate={locateAudioFile} />}
             <div className="chart-media-card">
               <button type="button" className="chart-media-picker" onClick={() => void chooseBackground()}>
                 <span className="audio-icon"><ImagePlus /></span>
@@ -502,7 +502,7 @@ export default function ChartEditorPage() {
             <label className="slider-setting"><span><strong>{text('判定线高度', 'Judgment line height')}</strong><small>{text('判定线距离编辑区域底部的位置', 'Distance of the judgment line from the bottom of the editor')}</small></span><div><Slider min={100} max={360} step={10} value={[preferences.judgmentLineHeight]} onValueChange={([judgmentLineHeight]) => setPreferences((current) => ({ ...current, judgmentLineHeight }))} /><output>{preferences.judgmentLineHeight}px</output></div></label>
             <label className="slider-setting"><span><strong>{text('时间轴缩放', 'Timeline zoom')}</strong><small>{text('也可以按住 Ctrl 并滚动轨道', 'You can also hold Ctrl and scroll over the lanes')}</small></span><div><Slider min={90} max={1320} step={10} value={[chart.settings.editorZoom]} onValueChange={([editorZoom]) => setChart((current) => ({ ...current, settings: { ...current.settings, editorZoom } }))} /><output>{Math.round(chart.settings.editorZoom / 2.3)}%</output></div></label>
             <div className="slider-setting">
-              <span><strong>{text('轨道宽度', 'Lane width')}</strong></span>
+              <span><strong>{text('轨道宽度', 'Lane width')}</strong><small>{text('应用于所有谱面', 'Applies to all charts')}</small></span>
               <div>
                 <Slider
                   thumbLabel={text('轨道宽度', 'Lane width')}
@@ -512,9 +512,7 @@ export default function ChartEditorPage() {
                   value={[laneWidth]}
                   onValueChange={([width]) => setLaneWidthPreview(width)}
                   onValueCommit={([editorLaneWidthPercent]) => {
-                    setChart((current) => current.settings.editorLaneWidthPercent === editorLaneWidthPercent
-                      ? current
-                      : { ...current, settings: { ...current.settings, editorLaneWidthPercent } })
+                    setPreferences((current) => ({ ...current, editorLaneWidthPercent }))
                   }}
                 />
                 <output>{laneWidth}%</output>
@@ -523,6 +521,7 @@ export default function ChartEditorPage() {
           </section>
           <section className="sheet-section">
             <div className="sheet-section-heading"><span><Play /></span><div><h3>{text('当前状态', 'Current status')}</h3><p>{text(`${chart.notes.length} 个音符`, `${chart.notes.length} notes`)} · {formatTime(currentTime)} / {formatTime(chart.duration)}</p></div></div>
+            {audioUrl && <Button type="button" variant="outline" size="sm" onClick={downloadEditorTrace}>{text(editorTraceCopy.zh, editorTraceCopy.en)}</Button>}
           </section>
         </div>
       </SheetContent>

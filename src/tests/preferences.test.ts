@@ -36,6 +36,13 @@ describe('normalizePreferences', () => {
     expect(normalized.judgmentLineHeight).toBe(360)
   })
 
+  it('defaults editor lanes to 75% and normalizes the saved global width', () => {
+    expect(normalizePreferences({ schemaVersion: 1 }).editorLaneWidthPercent).toBe(75)
+    expect(normalizePreferences({ editorLaneWidthPercent: 85 }).editorLaneWidthPercent).toBe(85)
+    expect(normalizePreferences({ editorLaneWidthPercent: 0 }).editorLaneWidthPercent).toBe(50)
+    expect(normalizePreferences({ editorLaneWidthPercent: 140 }).editorLaneWidthPercent).toBe(100)
+  })
+
   it('accepts the editor playback rates used by playtest', () => {
     expect(normalizePreferences({ playbackRate: 0.5 }).playbackRate).toBe(0.5)
     expect(normalizePreferences({ playbackRate: 2 }).playbackRate).toBe(defaultPreferences.playbackRate)

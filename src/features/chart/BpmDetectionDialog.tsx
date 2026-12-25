@@ -8,16 +8,16 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { detectBpm, type BpmFailureReason } from './detectBpm'
 import type { BpmEstimate } from './bpmAnalysis'
 
-export function BpmDetectionDialog({ url, onApply, onUnavailable }: {
+export function BpmDetectionDialog({ url, onApply, onDismiss, onUnavailable }: {
   url: string
   onApply(bpm: number): void
+  onDismiss(): void
   onUnavailable(reason: BpmFailureReason): void
 }) {
   const { text } = useI18n()
   const copy = (key: keyof typeof bpmDetectionCopy) => text(bpmDetectionCopy[key].zh, bpmDetectionCopy[key].en)
   const [estimate, setEstimate] = useState<BpmEstimate | null>(null)
   const [draft, setDraft] = useState('')
-  const [open, setOpen] = useState(false)
   useEffect(() => {
     const controller = new AbortController()
     let active = true
@@ -25,15 +25,15 @@ export function BpmDetectionDialog({ url, onApply, onUnavailable }: {
     void detectBpm(url, controller.signal).then((result) => {
       if (!active || controller.signal.aborted) return
       if (!result) { onUnavailable('unavailable'); return }
-      setEstimate(result); setDraft(String(result.bpm)); setOpen(true)
+      setEstimate(result); setDraft(String(result.bpm))
     }).catch((error) => { if (active && !controller.signal.aborted) onUnavailable(error instanceof RangeError ? 'unsupported' : 'failed') }).finally(() => window.clearTimeout(timer))
     return () => { active = false; window.clearTimeout(timer); controller.abort() }
   }, [url, onUnavailable])
   const bpm = Number(draft)
   const valid = draft !== '' && Number.isFinite(bpm) && bpm >= 20 && bpm <= 400
-  const apply = () => { if (valid) { onApply(bpm); setOpen(false) } }
+  const apply = () => { if (valid) { onApply(bpm); onDismiss() } }
   const scale = (factor: number) => setDraft(String(Math.round(bpm * factor * 10) / 10))
-  return <Dialog open={open} onOpenChange={setOpen}>
+  return <Dialog open={estimate !== null} onOpenChange={(open) => { if (!open) onDismiss() }}>
     <DialogContent className="tempo-dialog">
       <DialogHeader>
         <DialogTitle>{copy(estimate?.reliable ? 'title' : 'uncertainTitle')}</DialogTitle>
@@ -44,7 +44,7 @@ export function BpmDetectionDialog({ url, onApply, onUnavailable }: {
         <Button variant="outline" disabled={!valid || bpm / 2 < 20} onClick={() => scale(0.5)}>÷2 {copy('half')}</Button>
         <Button variant="outline" disabled={!valid || bpm * 2 > 400} onClick={() => scale(2)}>×2 {copy('double')}</Button>
       </div>
-      <DialogFooter><Button variant="outline" onClick={() => setOpen(false)}>{copy('ignore')}</Button><Button disabled={!valid} onClick={apply}>{copy('apply')}</Button></DialogFooter>
+      <DialogFooter><Button variant="outline" onClick={onDismiss}>{copy('ignore')}</Button><Button disabled={!valid} onClick={apply}>{copy('apply')}</Button></DialogFooter>
     </DialogContent>
   </Dialog>
 }

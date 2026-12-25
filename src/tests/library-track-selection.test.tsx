@@ -27,7 +27,7 @@ vi.mock('@/components/ui/game-select', () => ({ GameSelect: ({ label, value, dis
 }) => <select aria-label={label} value={value} disabled={disabled} onChange={event => onValueChange(event.target.value)}>
   {options.map(([id, title]) => <option key={id} value={id}>{title}</option>)}
 </select> }))
-vi.mock('@/components/PlayerMenu', () => ({ PlayerMenu: () => null }))
+vi.mock('@/components/LibraryMenu', () => ({ LibraryMenu: () => null }))
 vi.mock('@/app/navigation', async importOriginal => ({ ...await importOriginal<typeof import('@/app/navigation')>(), navigate: vi.fn() }))
 
 afterEach(() => {
@@ -41,7 +41,7 @@ afterEach(() => {
 
 it('selects a custom chart for editing without changing the background or other songs', async () => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query !== '(pointer: coarse)' }))
-  const { container } = render(<ChartManagementPage onSettings={() => {}} />)
+  const { container } = render(<ChartManagementPage />)
 
   const page = container.querySelector<HTMLElement>('.chart-management-page')!
   const scene = page.getAttribute('style')
@@ -68,7 +68,7 @@ it('selects a custom chart for editing without changing the background or other 
 
 it('opens a source-only new song dialog and dismisses it through mobile Back', async () => {
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(pointer: coarse)' }))
-  render(<ChartManagementPage onSettings={() => {}} />)
+  render(<ChartManagementPage />)
   fireEvent.click(screen.getByRole('button', { name: 'New song' }))
 
   const dialog = screen.getByRole('dialog', { name: 'New song' })
@@ -96,7 +96,7 @@ it('creates from a local file and opens its library detail without navigating to
     api.charts = [{ ...api.charts[0], id: api.activeChartId, title: next.title }, ...api.charts]
     return api.activeChartId
   })
-  const { container } = render(<ChartManagementPage onSettings={() => {}} />)
+  const { container } = render(<ChartManagementPage />)
   fireEvent.click(screen.getByRole('button', { name: 'New song' }))
   const dialog = screen.getByRole('dialog', { name: 'New song' })
   const file = new File(['audio'], 'Local track.mp3', { type: 'audio/mpeg' })

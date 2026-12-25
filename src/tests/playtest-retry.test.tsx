@@ -5,7 +5,7 @@ import { DEFAULT_CHART } from '@/features/chart/types'
 import PlaytestPage from '@/pages/PlaytestPage'
 
 const state = vi.hoisted(() => ({
-  editor: {} as Record<string, unknown>, session: null as Record<string, unknown> | null,
+  editor: {} as Record<string, unknown>, session: null as Record<string, unknown> | null, playbackRate: 1,
   reset: vi.fn(), hideNote: vi.fn(), readEncodedAudio: vi.fn(), laneTilt: 0, renderTime: (): number => 0,
 }))
 vi.mock('@/features/chart/ChartProvider', () => ({ useChart: () => state.editor }))
@@ -13,7 +13,7 @@ vi.mock('@/features/chart/detectBpm', () => ({ readEncodedAudio: state.readEncod
 vi.mock('@/features/platform/PlatformProvider', () => ({ usePlatform: () => ({ session: state.session }) }))
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (zh: string) => zh }) }))
 vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: {
-  playbackRate: 1, timingWindow: 'normal', laneTilt: state.laneTilt, noteScrollSpeed: 7, playKeys: ['d', 'f', 'j', 'k'],
+  playbackRate: state.playbackRate, timingWindow: 'normal', laneTilt: state.laneTilt, noteScrollSpeed: 7, playKeys: ['d', 'f', 'j', 'k'],
 } }) }))
 vi.mock('@/features/playtest/PlaytestRenderer', () => ({ PlaytestRenderer: class {
   constructor(options: { getTime(): number }) { state.renderTime = options.getTime }
@@ -30,6 +30,7 @@ beforeEach(() => {
   vi.stubGlobal('sylunae', {})
   frames = new Map()
   state.session = null
+  state.playbackRate = 1
   state.laneTilt = 0
   state.reset.mockClear(); state.hideNote.mockClear()
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId })
@@ -45,6 +46,23 @@ beforeEach(() => {
 })
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
+
+it.each([
+  ['editor', 0.75],
+  ['manage', 1],
+  ['direct', 1],
+] as const)('uses the correct playback rate for %s entry', async (entry, expected) => {
+  state.playbackRate = 0.75
+  if (entry === 'manage') state.session = { chart: state.editor.chart, audioUrl: 'blob:formal-audio', returnRoute: 'manage' }
+  render(<PlaytestPage fromEditor={entry === 'editor'} />)
+  const player = entry === 'manage' ? document.querySelector('audio')! : audio
+  fireEvent.keyDown(window, { code: 'Space' })
+  await act(async () => {
+    const pending = [...frames.values()]; frames.clear(); pending.forEach((callback) => callback(1100))
+  })
+  expect(player.play).toHaveBeenCalledOnce()
+  expect(player.playbackRate).toBe(expected)
+})
 
 it('keeps the opening frame at the preroll target until audio startup finishes', async () => {
   let completeStart!: () => void

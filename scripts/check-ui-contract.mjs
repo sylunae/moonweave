@@ -12,7 +12,6 @@ const read = (path) => {
 
 const styles = read('src/styles.css')
 const app = read('src/App.tsx')
-// Moonweave has chart-library/editor/playtest routes, rather than the old community pages.
 for (const [route, page, className] of [
   ['manage', 'ChartManagementPage', 'chart-management-page'],
   ['editor', 'ChartEditorPage', 'editor-page'],
@@ -25,8 +24,9 @@ for (const [route, page, className] of [
 }
 
 const library = read('src/pages/ChartManagementPage.tsx')
+requireMatch(library.includes('<AppScreen '), 'Chart library must use the fixed viewport screen')
 requireMatch(/className="chart-library-list"[^>]*data-scroll-region/.test(library), 'Chart library list must explicitly mark its scroll region')
-requireMatch(/\.chart-management-page \{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/.test(styles), 'Chart library must stay within a fixed-height workspace')
+requireMatch(/\.app-screen \{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/.test(styles), 'AppScreen must stay within a fixed-height workspace')
 requireMatch(/\.chart-library-list \{[^}]*overflow-y:\s*auto;/.test(styles), 'Chart library scrolling must remain local to the list')
 requireMatch(/\.editor-workspace \{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;/.test(styles), 'Editor workspace must remain fixed and hide overflow')
 
@@ -41,13 +41,18 @@ requireMatch(aiDialog.includes('className="ai-chart-body" data-scroll-region'), 
 requireMatch(/\.ai-chart-dialog \{[^}]*max-height:/.test(styles), 'AI dialog must fit the viewport')
 requireMatch(/\.ai-chart-body \{[^}]*overflow-y:\s*auto;/.test(styles), 'AI dialog body must scroll independently')
 
-// Preserve the additional community contract if those optional pages are reintroduced.
-for (const page of ['src/pages/HomePage.tsx', 'src/pages/CreatorPage.tsx', 'src/pages/ProfilePage.tsx'].filter((page) => existsSync(resolve(root, page)))) {
+for (const page of ['src/pages/ProfilePage.tsx', 'src/pages/CommunityPage.tsx', 'src/pages/HomePage.tsx', 'src/pages/CreatorPage.tsx'].filter((page) => existsSync(resolve(root, page)))) {
   const source = read(page)
   requireMatch(source.includes("from '@/components/layout/AppScreen'"), `${page}: 必须使用 AppScreen 布局组件`)
   requireMatch(source.includes('<AppScreen '), `${page}: 页面根节点必须是 AppScreen`)
-  requireMatch(source.includes('data-scroll-region') || source.includes('<ScrollRegion '), `${page}: 可滚动内容必须显式标记为 ScrollRegion`)
+  const emptyScreen = /return <AppScreen\s[^>]*\/>/.test(source)
+  requireMatch(emptyScreen || source.includes('data-scroll-region') || source.includes('<ScrollRegion '), `${page}: 可滚动内容必须显式标记为 ScrollRegion`)
 }
+
+const settings = read('src/pages/SettingsPage.tsx')
+requireMatch(settings.includes('<AppScreen '), 'Settings must use the fixed viewport screen')
+requireMatch(/\.settings-content \{[^}]*overflow-y:\s*auto;/.test(styles) &&
+  /className="settings-content"[^>]*data-scroll-region/.test(settings), 'Settings must have a dedicated scroll region')
 
 if (failures.length) {
   console.error(`UI layout contract failed:\n- ${failures.join('\n- ')}`)

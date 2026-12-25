@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { adjacentBeatLine, beatAtTime, beatLinesInRange, bpmAtTime, holdTickTimes, scrollPositionAtTime, snapToBeatLine, timeAtScrollPosition } from '@/features/chart/tempoMap'
+import { adjacentBeatLine, beatAtTime, beatLinesInRange, bpmAtTime, holdTickTimes, remapBeatTime, scrollPositionAtTime, snapToBeatLine, timeAtScrollPosition } from '@/features/chart/tempoMap'
 import { normalizeChart } from '@/features/chart/types'
 
 const chart = normalizeChart({
@@ -47,5 +47,14 @@ describe('tempo map', () => {
     expect(scrollPositionAtTime(chart, 2_000)).toBeCloseTo(2_000)
     expect(scrollPositionAtTime(chart, 2_500)).toBeCloseTo(2_500)
     expect(timeAtScrollPosition(chart, 3_000)).toBeCloseTo(3_000)
+  })
+
+  it('aligns two songs from beat zero without clamping events outside the target audio', () => {
+    const target = normalizeChart({ bpm: 60, offset: 100, duration: 4000, bpmChanges: [{ time: 1600, bpm: 120 }] })
+    expect(remapBeatTime(chart, target, 0)).toBe(100)
+    expect(remapBeatTime(chart, target, 1000)).toBe(1850)
+    expect(remapBeatTime(chart, target, 2000)).toBe(2850)
+    expect(remapBeatTime(chart, target, 4000)).toBeGreaterThan(target.duration)
+    expect(remapBeatTime(chart, target, 0, -1)).toBe(-900)
   })
 })

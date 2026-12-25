@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { libraryMetadata } from '../../src/features/chart/libraryMetadata'
 import { totalNotes } from '../../src/features/chart/chartTracks'
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { SYSTEM_LANGUAGES_ARG, type ChartLibraryItem, type ManagedChart, type TitlebarTheme } from '../../src/shared/electron'
@@ -503,6 +503,15 @@ function registerIpc(): void {
     return result.filePath
   })
   ipcMain.handle('library:reveal', async () => { ensureLibrary(); await shell.openPath(libraryRoot()); return libraryRoot() })
+  ipcMain.handle('library:audio-location', (_event, id: unknown, reveal: unknown) => {
+    if (!validId(id) || typeof reveal !== 'boolean') return null
+    const name = parseStoredChart(id)?.chart.audioPath
+    if (typeof name !== 'string' || !isOwnedMedia(id, name) || !AUDIO_EXTENSIONS.has(path.extname(name))) return null
+    const file = path.join(audioDirectory(), name)
+    if (!lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null
+    if (reveal) shell.showItemInFolder(file)
+    return file
+  })
 }
 
 app.whenReady().then(() => {

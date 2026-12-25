@@ -42,7 +42,11 @@ type PlaytestFeedback = {
   timing?: FeedbackTiming
 }
 
-export default function PlaytestPage({ onSettings, settingsOpen = false }: { onSettings?: () => void; settingsOpen?: boolean }) {
+export default function PlaytestPage({ fromEditor = false, onSettings, settingsOpen = false }: {
+  fromEditor?: boolean
+  onSettings?: () => void
+  settingsOpen?: boolean
+}) {
   const { text } = useI18n()
   const settingsLabel = text(settingsCopy.title.zh, settingsCopy.title.en)
   const editor = useChart()
@@ -72,7 +76,7 @@ export default function PlaytestPage({ onSettings, settingsOpen = false }: { onS
   const showToast = editor.showToast
   const { preferences } = usePreferences()
   const { portrait, mobileWeb, canChooseTrackMode } = usePlaytestViewport()
-  const playbackRate = preferences.playbackRate
+  const playbackRate = fromEditor && !formalSession ? preferences.playbackRate : 1
   const canBufferAudio = mobileWeb && typeof AudioContext !== 'undefined' && typeof OfflineAudioContext !== 'undefined'
   const [preparedAudio, setPreparedAudio] = useState<{ url: string; rate: number; status: AudioReadyState }>()
   const audioStatus = mobileWeb && audioUrl

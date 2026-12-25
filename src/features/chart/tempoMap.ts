@@ -87,6 +87,14 @@ export function timeAtBeat(source: TempoSource, beat: number, min = 0, max = sou
   return clamp(time, min, max)
 }
 
+/** Converts a source timestamp without hiding events outside the target audio. */
+export function remapBeatTime(source: TempoSource, target: TempoSource, time: number, beatOffset = 0) {
+  const mapped = timeAtBeat(target, beatAtTime(source, time) + beatOffset, -Infinity, Infinity)
+  if (Math.abs(mapped) < EPSILON) return 0
+  if (Math.abs(mapped - target.duration) < EPSILON) return target.duration
+  return mapped
+}
+
 /** Stable editor distance: one virtual millisecond per audio millisecond. */
 export function scrollPositionAtTime(source: TempoSource, time: number) {
   return time - source.offset
