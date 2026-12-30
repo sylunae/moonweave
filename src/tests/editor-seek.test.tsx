@@ -24,7 +24,7 @@ it('flushes wheel preview before transport changes and never commits the old tim
   const props = { ref, chart: normalizeChart({ bpm: 120 }), subdivision: 4, tool: 'note' as const,
     holdStart: null, selectedIds: new Set<string>(), region: null, onSeek,
     onNotesChange: vi.fn(), onHoldStart: vi.fn(), onSelectionChange: vi.fn(), onRegionLine: vi.fn(),
-    onTempoLine: vi.fn(), onEffectLine: vi.fn(), onEffectEdit: vi.fn(), onZoomChange: vi.fn(), onSubdivisionChange: vi.fn() }
+    onTempoLine: vi.fn(), onEffectLine: vi.fn(), onEffectEdit: vi.fn(), onZoomChange: vi.fn() }
   try {
     await act(async () => root.render(<ChartEditor {...props} currentTime={1000} isPlaying={false} />))
     const lane = element.querySelector('.lane-editor')!
@@ -59,7 +59,7 @@ it('pans a touched lane with one seek on release and places notes only on a tap'
     await act(async () => root.render(<ChartEditor chart={chart} currentTime={1000} subdivision={4} tool="note" holdStart={null}
       selectedIds={new Set()} region={null} isPlaying={false} onSeek={onSeek} onNotesChange={onNotesChange}
       onHoldStart={vi.fn()} onSelectionChange={vi.fn()} onRegionLine={vi.fn()} onTempoLine={vi.fn()}
-      onEffectLine={vi.fn()} onEffectEdit={vi.fn()} onZoomChange={vi.fn()} onSubdivisionChange={vi.fn()} />))
+      onEffectLine={vi.fn()} onEffectEdit={vi.fn()} onZoomChange={vi.fn()} />))
     const lane = element.querySelector('.edit-lane')!
     await act(async () => {
       pointer(lane, 'pointerdown', 300)

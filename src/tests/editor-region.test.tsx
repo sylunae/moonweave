@@ -9,9 +9,10 @@ import { scrollPositionAtTime } from '@/features/chart/tempoMap'
 import { normalizeChart, type Chart } from '@/features/chart/types'
 import ChartEditorPage from '@/pages/ChartEditorPage'
 
+const setPreferences = vi.hoisted(() => vi.fn())
 vi.mock('@/app/preferences', async (importOriginal) => {
   const preferences = await importOriginal<typeof import('@/app/preferences')>()
-  return { ...preferences, usePreferences: () => ({ preferences: preferences.defaultPreferences }) }
+  return { ...preferences, usePreferences: () => ({ preferences: preferences.defaultPreferences, setPreferences }) }
 })
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (_zh: string, en: string) => en }) }))
 let useEditorChart: () => { chart: Chart; currentTime: number; activeChartId: string; commitEdit: (edit: (chart: Chart) => Chart) => void }
@@ -31,7 +32,7 @@ const onSelectionChange = vi.fn()
 
 beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   element = document.createElement('div')
   document.body.appendChild(element)
   root = createRoot(element)
@@ -47,7 +48,7 @@ async function render(region: { start: number; end: number | null } | null = { s
     holdStart={null} selectedIds={new Set(region?.end != null ? ['a', 'b'] : [])} region={region} isPlaying={false}
     onSeek={vi.fn()} onNotesChange={onNotesChange} onHoldStart={vi.fn()} onSelectionChange={onSelectionChange}
     onRegionLine={onRegionLine} onRegionMove={onRegionMove} onTempoLine={vi.fn()} onEffectLine={vi.fn()} onEffectEdit={vi.fn()}
-    onZoomChange={vi.fn()} onSubdivisionChange={vi.fn()} />))
+    onZoomChange={vi.fn()} />))
   vi.spyOn(element.querySelector('.lanes')!, 'getBoundingClientRect').mockReturnValue({ width: 400 } as DOMRect)
 }
 async function pointer(target: EventTarget, type: string, x = 50, y = 500) {
@@ -223,4 +224,191 @@ it('keeps HOLD after keyboard deletion, region deletion and exiting the delete t
   expect(button('Red zones').getAttribute('aria-pressed')).toBe('true')
   key('Numpad1')
   expect(button('NOTE').getAttribute('aria-pressed')).toBe('true')
+})
+
+async function renderKeyboardEditor(initial: Chart) {
+  let chart = initial
+  const togglePlay = vi.fn()
+  function Editor() {
+    const [current, setCurrent] = useState(initial)
+    const [currentTime, setCurrentTime] = useState(1000)
+    chart = current
+    useEditorChart = () => ({
+      chart: current, currentTime, setCurrentTime, togglePlay, activeChartId: 'chart', commitEdit: setCurrent,
+      commitNotes: (notes: Chart['notes']) => setCurrent(previous => ({ ...previous, notes })),
+    })
+    return <TooltipProvider><ChartEditorPage /></TooltipProvider>
+  }
+  await act(async () => root.render(<Editor />))
+  return {
+    press: (...codes: string[]) => { for (const code of codes) fireEvent.keyDown(document.body, { code }) },
+    notes: () => chart.notes,
+    effects: () => chart.effects,
+    togglePlay,
+  }
+}
+
+it('places chords, cancels a pending hold and completes a red hold at the new snap interval', async () => {
+  const { press, notes } = await renderKeyboardEditor(normalizeChart({ bpm: 120, duration: 5000, notes: [] }))
+  expect(element.querySelector<HTMLElement>('.lane-editor')!.style.width).toBe('640px')
+  press('KeyD', 'KeyK', 'Digit2', 'KeyF', 'Escape')
+  expect(element.querySelector('.hold-pending')).toBeNull()
+  expect(notes().map(note => [note.lane, note.time])).toEqual([[0, 1000], [3, 1000]])
+  press('KeyR', 'KeyJ', 'BracketRight', 'ArrowUp', 'KeyJ')
+  expect(notes()[2]).toMatchObject({ lane: 2, kind: 'hold', time: 1000, red: true })
+  expect(notes()[2].endTime).toBeCloseTo(1000 + 500 / 6)
+  press('KeyE', 'ArrowDown', 'KeyJ')
+  expect(notes()).toHaveLength(2)
+})
+
+it('selects a region, mirrors it and deletes it entirely by keyboard', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ bpm: 120, duration: 5000, notes }))
+  editor.press('KeyA', 'Enter', 'ArrowRight', 'ArrowRight', 'Enter', 'KeyM')
+  expect(editor.notes().map(note => note.lane)).toEqual([3, 1, 3])
+  editor.press('Delete')
+  expect(editor.notes().map(note => note.id)).toEqual(['c'])
+})
+
+it('keeps off-grid notes safe and ignores lane keys in text fields, dialogs and auto-repeat', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ bpm: 120, notes: [{ ...notes[0], time: 1020 }] }))
+  editor.press('KeyE', 'KeyD', 'Digit1')
+  const input = element.appendChild(document.createElement('input'))
+  fireEvent.keyDown(input, { code: 'KeyK' })
+  fireEvent.keyDown(document.body, { code: 'KeyK', repeat: true })
+  fireEvent.keyDown(document.body, { code: 'KeyK', altKey: true })
+  editor.press('F1', 'KeyK')
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain('D F J K')
+  expect(editor.notes().map(note => note.time)).toEqual([1020])
+})
+
+it('nudges selected notes as a unit and preserves HOLD length and lane bounds', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ bpm: 120, duration: 5000, notes: notes.slice(0, 2) }))
+  fireEvent.keyDown(document.body, { key: 'a', ctrlKey: true })
+  for (const code of ['ArrowLeft', 'ArrowRight', 'ArrowRight', 'ArrowUp']) {
+    fireEvent.keyDown(document.body, { code, shiftKey: true })
+  }
+  expect(editor.notes().map(note => [note.lane, note.time])).toEqual([[1, 1125], [3, 1625]])
+  expect(editor.notes()[1].endTime).toBe(2125)
+})
+
+it('keeps undo, snap and effects in the editing rail and opens effects with X', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ bpm: 120, notes: [] }))
+  const rail = within(element.querySelector<HTMLElement>('.editor-action-rail')!)
+  for (const name of ['Undo', 'Redo', 'Snap 1/4', 'Effects']) expect(rail.getByRole('button', { name })).toBeTruthy()
+  editor.press('BracketRight')
+  expect(rail.getByRole('button', { name: 'Snap 1/6' })).toBeTruthy()
+  editor.press('KeyX', 'Space')
+  expect(within(document.body).getByRole('dialog', { name: 'Effects' })).toBeTruthy()
+  expect(editor.togglePlay).not.toHaveBeenCalled()
+})
+
+it('toggles transport with Space or Q without stepping or repeating', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ bpm: 120, notes: [] }))
+  editor.press('Space', 'KeyQ')
+  fireEvent.keyDown(document.body, { code: 'Space', repeat: true })
+  fireEvent.keyDown(element.appendChild(document.createElement('input')), { code: 'Space' })
+  expect(editor.togglePlay).toHaveBeenCalledTimes(2)
+  editor.press('KeyD')
+  expect(editor.notes()[0].time).toBe(1000)
+})
+
+it('changes only the playtest rate from the playtest sheet', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ duration: 5000 }))
+  editor.press('KeyP')
+  const rates = within(within(document.body).getByRole('group', { name: 'Playtest speed' }))
+  expect(rates.getByRole('button', { name: '1×' }).getAttribute('aria-pressed')).toBe('true')
+  fireEvent.click(rates.getByRole('button', { name: '0.75×' }))
+  const update = setPreferences.mock.lastCall![0]
+  expect(update({ playbackRate: 0.5, playtestPlaybackRate: 1 })).toEqual({ playbackRate: 0.5, playtestPlaybackRate: 0.75 })
+  expect(editor.togglePlay).not.toHaveBeenCalled()
+})
+
+it('reserves the action rail for shared tools and navigates a searchable effects catalog', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ bpm: 120, duration: 5000, notes: [], effects: [
+    { id: 'shake', time: 1000, type: 'trackShake', preset: 'kick', strength: 75 },
+  ] }))
+  const page = within(document.body)
+  expect(element.querySelector('[aria-keyshortcuts="3"], [aria-keyshortcuts="4"]')).toBeNull()
+  editor.press('Digit3', 'Enter', 'Digit4', 'Enter', 'Numpad3', 'Enter', 'Numpad4', 'Enter')
+  expect(page.queryByRole('dialog')).toBeNull()
+  fireEvent.click(page.getByRole('button', { name: 'Effects' }))
+  expect(page.queryByRole('button', { name: 'Add shake' })).toBeNull()
+  const search = page.getByRole('searchbox')
+  fireEvent.change(search, { target: { value: 'shake' } })
+  expect(page.queryByRole('button', { name: 'Scroll speed' })).toBeNull()
+  fireEvent.click(page.getByRole('button', { name: 'Track shake' }))
+  expect(page.getByText('Kick · 75%')).toBeTruthy()
+  fireEvent.keyDown(document, { key: 'Escape', code: 'Escape' })
+  expect(page.getByRole<HTMLInputElement>('searchbox').value).toBe('shake')
+  fireEvent.change(page.getByRole('searchbox'), { target: { value: '' } })
+  fireEvent.click(page.getByRole('button', { name: 'Scroll speed' }))
+  expect(page.getByText('No speed effects')).toBeTruthy()
+  fireEvent.click(page.getByRole('button', { name: 'All effects' }))
+  expect(page.getByRole('button', { name: 'Track shake' })).toBeTruthy()
+})
+
+it('copies a shake on a note, pastes repeatedly and edits a marker independently', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ bpm: 120, duration: 5000, notes: [notes[0]], effects: [
+    { id: 'speed', time: 1000, type: 'scrollSpeed', transition: 'instant', multiplier: 2 },
+  ] }))
+  const page = within(document.body)
+  editor.press('KeyX')
+  fireEvent.click(page.getByRole('button', { name: 'Track shake' }))
+  fireEvent.click(page.getByRole('button', { name: 'Add shake' }))
+  await pointer(element.querySelector('.editor-note')!, 'pointerdown')
+  fireEvent.click(page.getByRole('button', { name: 'Sway' }))
+  fireEvent.click(page.getByRole('button', { name: '75%' }))
+  fireEvent.click(page.getByRole('button', { name: 'Save & copy' }))
+  const paste = () => fireEvent.keyDown(document.body, { key: 'v', ctrlKey: true })
+  editor.press('ArrowUp')
+  paste()
+  paste()
+  fireEvent.keyDown(document.body, { key: 'c', ctrlKey: true })
+  editor.press('ArrowUp')
+  paste()
+  const events = editor.effects().filter(e => e.type === 'trackShake')
+  expect(events.map(e => e.time)).toEqual([1000, 1125, 1250])
+  expect(events.every(e => e.strength === 75 && e.preset === 'sway')).toBe(true)
+  expect(new Set(events.map(e => e.id)).size).toBe(3)
+  expect(editor.notes()).toHaveLength(1)
+  expect(editor.effects()[0].type).toBe('scrollSpeed')
+  fireEvent.click(page.getAllByRole('button', { name: 'Track shake · Sway · 75%' })[0])
+  fireEvent.click(page.getByRole('button', { name: 'Kick' }))
+  fireEvent.click(page.getByRole('button', { name: 'Save' }))
+  expect(editor.effects().filter(e => e.type === 'trackShake').map(e => e.preset)).toEqual(['kick', 'sway', 'sway'])
+  editor.press('Delete')
+  expect(editor.effects()).toHaveLength(3)
+})
+
+it('draws a snapped ramp from the effects catalog and opens an instant from the rail', async () => {
+  const chart = normalizeChart({ bpm: 120, duration: 5000, notes: [], effects: [] })
+  const editor = await renderKeyboardEditor(chart)
+  const page = within(document.body)
+  editor.press('KeyX')
+  fireEvent.click(page.getByRole('button', { name: 'Scroll speed' }))
+  fireEvent.click(page.getByRole('button', { name: 'Add speed effect' }))
+  await pointer(element.querySelector('.edit-lane')!, 'pointerdown', 50, 500 - chart.settings.editorZoom / 2)
+  await pointer(window, 'pointermove', 50, 500)
+  expect(element.querySelector('.speed-range')).toBeTruthy()
+  await pointer(window, 'pointerup', 50, 500)
+  fireEvent.click(within(page.getByRole('group', { name: 'Start multiplier' })).getByRole('button', { name: '×2' }))
+  fireEvent.click(page.getByRole('button', { name: 'Save' }))
+  expect(editor.effects()).toMatchObject([{ time: 1000, endTime: 1500, startMultiplier: 2, multiplier: 1 }])
+  expect(page.queryByRole('button', { name: 'Scroll speed' })).toBeNull()
+  await pointer(element.querySelector('.effect-marker-rail')!, 'pointerdown', 20, 500 + chart.settings.editorZoom / 2)
+  await pointer(window, 'pointerup', 20, 500 + chart.settings.editorZoom / 2)
+  expect(page.getByRole('button', { name: 'Instant' }).getAttribute('aria-pressed')).toBe('true')
+})
+
+it('sets a speed effect at the snapped cursor with Shift+X and reopens it without duplication', async () => {
+  const editor = await renderKeyboardEditor(normalizeChart({ bpm: 120, duration: 5000, notes: [], effects: [] }))
+  const page = within(document.body)
+  editor.press('ArrowUp')
+  for (const multiplier of [2, 4]) {
+    fireEvent.keyDown(document.body, { code: 'KeyX', shiftKey: true })
+    expect(page.getByRole<HTMLInputElement>('textbox', { name: 'Start (ms)' }).value).toBe('1125')
+    fireEvent.click(page.getByRole('button', { name: '×' + multiplier }))
+    fireEvent.click(page.getByRole('button', { name: 'Save' }))
+    expect(editor.effects()).toMatchObject([{ time: 1125, multiplier }])
+  }
 })

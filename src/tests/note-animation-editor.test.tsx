@@ -144,7 +144,7 @@ it('edits a newly added shared keyframe when the selected notes have different f
 function renderEditor(compact = false) {
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const viewport = Object.assign(new EventTarget(), { matches: compact })
-  vi.stubGlobal('matchMedia', (query: string) => query === '(max-width: 1024px)' ? viewport : { matches: false })
+  vi.stubGlobal('matchMedia', (query: string) => query.startsWith('(max-width:') ? viewport : { matches: false })
   function Editor() {
     const [current, setCurrent] = useState<Chart>({ ...DEFAULT_CHART, notes: [first, second] })
     chart = current

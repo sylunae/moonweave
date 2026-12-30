@@ -18,6 +18,11 @@ describe('normalizePreferences', () => {
     expect(normalizePreferences({ theme: 'neon', sidebarWidth: 'wide' })).toEqual({ ...defaultPreferences, schemaVersion: 0 })
   })
 
+  it('enables automatic layout for old settings and remembers manual overrides', () => {
+    expect(normalizePreferences({ trackMode: 'tilted' })).toMatchObject({ autoTrackMode: true, trackMode: 'tilted' })
+    expect(normalizePreferences({ autoTrackMode: false, trackMode: 'vertical' })).toMatchObject({ autoTrackMode: false, trackMode: 'vertical' })
+  })
+
   it('clamps persisted sidebar widths', () => {
     expect(normalizePreferences({ sidebarWidth: 1 }).sidebarWidth).toBe(SIDEBAR_MIN)
     expect(normalizePreferences({ sidebarWidth: 9999 }).sidebarWidth).toBe(SIDEBAR_MAX)
@@ -36,15 +41,21 @@ describe('normalizePreferences', () => {
     expect(normalized.judgmentLineHeight).toBe(360)
   })
 
-  it('defaults editor lanes to 75% and normalizes the saved global width', () => {
-    expect(normalizePreferences({ schemaVersion: 1 }).editorLaneWidthPercent).toBe(75)
-    expect(normalizePreferences({ editorLaneWidthPercent: 85 }).editorLaneWidthPercent).toBe(85)
-    expect(normalizePreferences({ editorLaneWidthPercent: 0 }).editorLaneWidthPercent).toBe(50)
-    expect(normalizePreferences({ editorLaneWidthPercent: 140 }).editorLaneWidthPercent).toBe(100)
+  it('migrates legacy percentages once and keeps fixed editor widths across reloads', () => {
+    expect(normalizePreferences({ schemaVersion: 1 }).editorLaneWidthPx).toBe(640)
+    expect(normalizePreferences({ editorLaneWidthPx: 420 }).editorLaneWidthPx).toBe(420)
+    const migrated = normalizePreferences({ editorLaneWidthPercent: 85 })
+    expect(migrated.editorLaneWidthPx).toBe(476)
+    expect(normalizePreferences(migrated)).toEqual(migrated)
+    expect(normalizePreferences({ editorLaneWidthPercent: 100, editorLaneWidthPx: 320 }).editorLaneWidthPx).toBe(320)
+    expect(normalizePreferences({ editorLaneWidthPx: 0 }).editorLaneWidthPx).toBe(240)
+    expect(normalizePreferences({ editorLaneWidthPx: 1200 }).editorLaneWidthPx).toBe(960)
   })
 
-  it('accepts the editor playback rates used by playtest', () => {
-    expect(normalizePreferences({ playbackRate: 0.5 }).playbackRate).toBe(0.5)
+  it('loads separate editor and playtest rates with a normal-speed fallback', () => {
+    expect(normalizePreferences({ playbackRate: 0.5 })).toMatchObject({ playbackRate: 0.5, playtestPlaybackRate: 1 })
+    expect(normalizePreferences({ playbackRate: 0.5, playtestPlaybackRate: 0.75 })).toMatchObject({ playbackRate: 0.5, playtestPlaybackRate: 0.75 })
+    expect(normalizePreferences({ playtestPlaybackRate: 2 }).playtestPlaybackRate).toBe(1)
     expect(normalizePreferences({ playbackRate: 2 }).playbackRate).toBe(defaultPreferences.playbackRate)
   })
 

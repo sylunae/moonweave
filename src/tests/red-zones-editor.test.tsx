@@ -43,7 +43,7 @@ async function render(redMode: boolean, tool: ToolMode = 'note', chartNotes: Cha
     holdStart={holdStart} selectedIds={selectedIds} region={null} isPlaying={false}
     onSeek={onSeek} onNotesChange={onNotesChange} onHoldStart={onHoldStart} onSelectionChange={onSelectionChange}
     onRegionLine={onRegionLine} onRegionMove={onRegionMove} onTempoLine={vi.fn()} onEffectLine={vi.fn()} onEffectEdit={vi.fn()}
-    onZoomChange={vi.fn()} onSubdivisionChange={vi.fn()} />))
+    onZoomChange={vi.fn()} />))
   vi.spyOn(element.querySelector('.lanes')!, 'getBoundingClientRect').mockReturnValue({ width: 400 } as DOMRect)
   vi.spyOn(element.querySelector('.lane-editor')!, 'getBoundingClientRect').mockReturnValue({ top: 0, width: 500 } as DOMRect)
 }

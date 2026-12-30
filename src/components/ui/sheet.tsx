@@ -7,8 +7,10 @@ import { XIcon } from "lucide-react"
 import { useI18n } from "@/app/i18n"
 import { focusMobileDialog, useMobileModal } from "@/app/mobileBack"
 
-function Sheet({ open, defaultOpen, onOpenChange, ...props }: React.ComponentProps<typeof SheetPrimitive.Root>) {
-  const state = useMobileModal({ open, defaultOpen, onOpenChange })
+function Sheet({ open, defaultOpen, onOpenChange, onMobileBack, ...props }: React.ComponentProps<typeof SheetPrimitive.Root> & {
+  onMobileBack?: () => void
+}) {
+  const state = useMobileModal({ open, defaultOpen, onOpenChange, onMobileBack })
   return <SheetPrimitive.Root data-slot="sheet" {...props} {...state} />
 }
 

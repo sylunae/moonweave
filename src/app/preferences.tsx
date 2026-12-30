@@ -16,12 +16,14 @@ export interface Preferences {
   noteScrollSpeed: number
   trackBackgroundBlur: boolean // Keep the saved key for the track background dimming switch.
   playbackRate: number
+  playtestPlaybackRate: number
+  autoTrackMode: boolean
   trackMode: 'tilted' | 'vertical'
   laneTilt: number
   timingWindow: TimingWindow
   judgmentDisplay: 'lane' | 'center'
   judgmentLineHeight: number
-  editorLaneWidthPercent: number
+  editorLaneWidthPx: number
   themePalettes: ThemePalettes
   particleAppearanceId: string | null
 }
@@ -31,7 +33,7 @@ export const SIDEBAR_MIN = 220
 export const SIDEBAR_MAX = 440
 export const SIDEBAR_COLLAPSED = 70
 export const SIDEBAR_COLLAPSE_THRESHOLD = 176
-export const EDITOR_LANE_WIDTH = { min: 50, max: 100, default: 75, step: 5 } as const
+export const EDITOR_LANE_WIDTH = { min: 240, max: 960, default: 640, step: 4 } as const
 
 export const defaultPreferences: Preferences = {
   schemaVersion: 1,
@@ -44,12 +46,14 @@ export const defaultPreferences: Preferences = {
   noteScrollSpeed: 8,
   trackBackgroundBlur: true,
   playbackRate: 1,
-  trackMode: 'tilted',
+  playtestPlaybackRate: 1,
+  autoTrackMode: true,
+  trackMode: 'vertical',
   laneTilt: 45,
   timingWindow: 'standard',
   judgmentDisplay: 'center',
   judgmentLineHeight: 200,
-  editorLaneWidthPercent: EDITOR_LANE_WIDTH.default,
+  editorLaneWidthPx: EDITOR_LANE_WIDTH.default,
   themePalettes: defaultThemePalettes,
   particleAppearanceId: null,
 }
@@ -68,9 +72,7 @@ export function normalizePreferences(input: unknown): Preferences {
   const noteScrollSpeed = typeof value.noteScrollSpeed === 'number' && Number.isFinite(value.noteScrollSpeed)
     ? Math.min(12, Math.max(4, value.noteScrollSpeed))
     : defaultPreferences.noteScrollSpeed
-  const playbackRate = value.playbackRate === 0.5 || value.playbackRate === 0.75 || value.playbackRate === 1
-    ? value.playbackRate
-    : defaultPreferences.playbackRate
+  const validRate = (rate: unknown, fallback: number) => rate === 0.5 || rate === 0.75 || rate === 1 ? rate : fallback
   const laneTilt = typeof value.laneTilt === 'number' && Number.isFinite(value.laneTilt)
     ? Math.min(45, Math.max(0, value.laneTilt))
     : defaultPreferences.laneTilt
@@ -80,9 +82,14 @@ export function normalizePreferences(input: unknown): Preferences {
   const judgmentLineHeight = typeof value.judgmentLineHeight === 'number' && Number.isFinite(value.judgmentLineHeight)
     ? Math.min(360, Math.max(100, value.judgmentLineHeight))
     : defaultPreferences.judgmentLineHeight
-  const editorLaneWidthPercent = typeof value.editorLaneWidthPercent === 'number' && Number.isFinite(value.editorLaneWidthPercent)
-    ? Math.min(EDITOR_LANE_WIDTH.max, Math.max(EDITOR_LANE_WIDTH.min, Math.round(value.editorLaneWidthPercent)))
-    : defaultPreferences.editorLaneWidthPercent
+  // Legacy percentages had no saved viewport. Use a stable 560px reference (75% = 420px).
+  const legacy = (input as { editorLaneWidthPercent?: unknown }).editorLaneWidthPercent
+  const width = typeof value.editorLaneWidthPx === 'number' && Number.isFinite(value.editorLaneWidthPx)
+    ? value.editorLaneWidthPx
+    : typeof legacy === 'number' && Number.isFinite(legacy)
+      ? Math.min(100, Math.max(50, legacy)) * 5.6
+      : EDITOR_LANE_WIDTH.default
+  const editorLaneWidthPx = Math.min(EDITOR_LANE_WIDTH.max, Math.max(EDITOR_LANE_WIDTH.min, Math.round(width / EDITOR_LANE_WIDTH.step) * EDITOR_LANE_WIDTH.step))
   return {
     schemaVersion: value.schemaVersion === 1 ? 1 : 0,
     language,
@@ -93,14 +100,15 @@ export function normalizePreferences(input: unknown): Preferences {
     playKeys,
     noteScrollSpeed,
     trackBackgroundBlur: typeof value.trackBackgroundBlur === 'boolean' ? value.trackBackgroundBlur : defaultPreferences.trackBackgroundBlur,
-    playbackRate,
-    trackMode: value.trackMode === 'vertical' || (value.trackMode === undefined && value.laneTilt === 0)
-      ? 'vertical' : defaultPreferences.trackMode,
+    playbackRate: validRate(value.playbackRate, defaultPreferences.playbackRate),
+    playtestPlaybackRate: validRate(value.playtestPlaybackRate, defaultPreferences.playtestPlaybackRate),
+    autoTrackMode: typeof value.autoTrackMode === 'boolean' ? value.autoTrackMode : defaultPreferences.autoTrackMode,
+    trackMode: value.trackMode === 'tilted' ? 'tilted' : defaultPreferences.trackMode,
     laneTilt,
     timingWindow,
     judgmentDisplay: value.judgmentDisplay === 'lane' ? 'lane' : defaultPreferences.judgmentDisplay,
     judgmentLineHeight,
-    editorLaneWidthPercent,
+    editorLaneWidthPx,
     themePalettes: normalizeThemePalettes(value.themePalettes),
     particleAppearanceId: typeof value.particleAppearanceId === 'string' && value.particleAppearanceId.length <= 64
       ? value.particleAppearanceId : null,

@@ -1,13 +1,14 @@
+import { shakeAt, shakeTransform, trackShakes } from './effects/trackShake'
 import { EffectMarkers } from './effects/EffectMarkers'
 import type { ChartEffect } from './effects/scrollSpeed'
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, TriangleAlert } from 'lucide-react'
+import { TriangleAlert } from 'lucide-react'
 import { createEditorNoteIndex, findEditorNoteOverlaps, visibleEditorNotes } from './editorTimeline'
 import { adjacentBeatLine, beatAtTime, beatLinesInRange, bpmAtTime, scrollPositionAtTime, snapToBeatLine, timeAtScrollPosition } from './tempoMap'
 import { usePreferences } from '@/app/preferences'
 import { useI18n } from '@/app/i18n'
 import { GameButton } from '@/components/ui/game-controls'
-import { editorOverlapCopy, notePropertiesCopy } from '@/config/app'
+import { editorLaneKeys, editorOverlapCopy, notePropertiesCopy } from '@/config/app'
 import type { Chart, ChartNote, ToolMode } from './types'
 
 const LANE_COLORS = ['var(--editor-note-blue)', 'var(--editor-note-purple)', 'var(--editor-note-purple)', 'var(--editor-note-blue)']
@@ -17,12 +18,13 @@ const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice
 
 export interface ChartEditorHandle {
   flushSeek(): number | null
+  pressLane(lane: number): void
 }
 
 interface EditorProps {
   ref?: React.Ref<ChartEditorHandle>
   chart: Chart
-  laneWidthPercent?: number
+  laneWidthPx?: number
   currentTime: number
   subdivision: number
   tool: ToolMode
@@ -38,10 +40,12 @@ interface EditorProps {
   onRegionLine(time: number): void
   onRegionMove?(delta: number): void
   onTempoLine(time: number): void
+  selectedShake?: string | null
+  onShakeLine?(time: number): void
+  onEffectDraw?(start: number, end: number): void
   onEffectLine(time: number): void
   onEffectEdit(effect: ChartEffect): void
   onZoomChange(value: number): void
-  onSubdivisionChange(direction: -1 | 1): void
 }
 
 const formatOverviewTime = (milliseconds: number) => {
@@ -49,9 +53,9 @@ const formatOverviewTime = (milliseconds: number) => {
   return `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`
 }
 
-export function ChartEditor({ ref, chart, laneWidthPercent, currentTime, subdivision, tool, redMode = false, holdStart, selectedIds, region, isPlaying, onSeek, onNotesChange, onHoldStart, onSelectionChange, onRegionLine, onRegionMove, onTempoLine, onEffectLine, onEffectEdit, onZoomChange, onSubdivisionChange }: EditorProps) {
+export function ChartEditor({ ref, chart, laneWidthPx, currentTime, subdivision, tool, redMode = false, holdStart, selectedIds, region, isPlaying, onSeek, onNotesChange, onHoldStart, onSelectionChange, onRegionLine, onRegionMove, onTempoLine, onEffectLine, onEffectEdit, onEffectDraw, onShakeLine, selectedShake, onZoomChange }: EditorProps) {
   const { preferences } = usePreferences()
-  const laneWidth = laneWidthPercent ?? preferences.editorLaneWidthPercent
+  const laneWidth = laneWidthPx ?? preferences.editorLaneWidthPx
   const { text } = useI18n()
   const laneRef = useRef<HTMLDivElement>(null)
   const [laneHeight, setLaneHeight] = useState(700)
@@ -101,19 +105,69 @@ export function ChartEditor({ ref, chart, laneWidthPercent, currentTime, subdivi
     const raw = timeAtScrollPosition(chart, viewportPosition + (judgmentY - (clientY - rect.top)) / pps * 1000)
     return snapToBeatLine(chart, raw, subdivision)
   }
-  const placeAtLane = (clientY: number, lane: number) => {
-    const time = pointerTime(clientY)
+  const [speedRange, setSpeedRange] = useState<[number, number] | null>(null)
+  const drawSpeed = (event: React.PointerEvent) => {
+    if (!onEffectDraw || event.button !== 0 || event.isPrimary === false) return
+    event.preventDefault()
+    event.stopPropagation()
+    pointerCleanupRef.current()
+    const start = pointerTime(event.clientY)
+    setSpeedRange([start, start])
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId) return
+      const end = pointerTime(e.clientY)
+      setSpeedRange([Math.min(start, end), Math.max(start, end)])
+    }
+    const finish = (e: PointerEvent) => {
+      if (e.pointerId !== event.pointerId) return
+      cleanup()
+      if (e.type === 'pointerup') {
+        const end = pointerTime(e.clientY)
+        onEffectDraw(Math.min(start, end), Math.max(start, end))
+      }
+    }
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') cleanup() }
+    const cleanup = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', finish)
+      window.removeEventListener('pointercancel', finish)
+      window.removeEventListener('keydown', escape)
+      window.removeEventListener('blur', cleanup)
+      setSpeedRange(null)
+      pointerCleanupRef.current = () => undefined
+    }
+    pointerCleanupRef.current = cleanup
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', finish)
+    window.addEventListener('pointercancel', finish)
+    window.addEventListener('keydown', escape)
+    window.addEventListener('blur', cleanup)
+  }
+  const placeAtLane = (time: number, lane: number, keyboard = false) => {
+    if (tool === 'region') { onRegionLine(time); return }
     if (tool === 'tempo') { onTempoLine(time); return }
+    if (tool === 'shake') { onShakeLine?.(time); return }
     if (tool === 'effect') { onEffectLine(time); return }
-    if (tool === 'delete') return
+    if (keyboard && holdStart && holdStart.lane !== lane) return
     const beatIndex = Math.round(beatAtTime(chart, time) * subdivision)
-    const noteOnBeat = chart.notes.find((note) => Boolean(note.red) === redMode && note.lane === lane && Math.round(beatAtTime(chart, note.time) * subdivision) === beatIndex)
+    const noteOnBeat = chart.notes.find((note) => Boolean(note.red) === redMode && note.lane === lane &&
+      (keyboard ? Math.abs(note.time - time) < 0.01 : Math.round(beatAtTime(chart, note.time) * subdivision) === beatIndex))
+    if (tool === 'delete') {
+      if (keyboard && noteOnBeat) {
+        onSelectionChange(new Set())
+        onNotesChange(chart.notes.filter(note => note.id !== noteOnBeat.id))
+      }
+      return
+    }
     if (noteOnBeat) {
       const next = new Set(selectedIds)
       if (next.has(noteOnBeat.id)) next.delete(noteOnBeat.id); else next.add(noteOnBeat.id)
       onSelectionChange(next); return
     }
-    if (selectedIds.size) { onSelectionChange(new Set()); return }
+    if (selectedIds.size) {
+      onSelectionChange(new Set())
+      if (!keyboard) return
+    }
     if (tool === 'note') onNotesChange([...chart.notes, { id: uid(), lane, time, kind: 'note', ...(redMode ? { red: true } : {}) }])
     else if (!holdStart) onHoldStart({ lane, time })
     else {
@@ -317,13 +371,20 @@ export function ChartEditor({ ref, chart, laneWidthPercent, currentTime, subdivi
   const lanePointerDown = (event: React.PointerEvent, lane: number) => {
     if (event.button !== 0 || (event.pointerType === 'touch' && event.isPrimary === false)) return
     if (tool === 'region') notePointerDown(event)
-    else if (event.pointerType === 'touch') startTouchPan(event, (clientY) => placeAtLane(clientY, lane))
-    else placeAtLane(event.clientY, lane)
+    else if (event.pointerType === 'touch') startTouchPan(event, (clientY) => placeAtLane(pointerTime(clientY), lane))
+    else placeAtLane(pointerTime(event.clientY), lane)
   }
 
-  useImperativeHandle(ref, () => ({ flushSeek: commitSeekPreview }), [commitSeekPreview])
+  useImperativeHandle(ref, () => ({
+    flushSeek: commitSeekPreview,
+    pressLane(lane) {
+      const time = commitSeekPreview() ?? currentTimeRef.current
+      placeAtLane(snapToBeatLine(chart, time, subdivision), lane, true)
+    },
+  }))
 
   const handleWheel = useCallback((event: WheelEvent) => {
+    if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
     event.preventDefault()
     if (event.ctrlKey) onZoomChange(clamp(Math.round(pps * (event.deltaY < 0 ? 1.12 : 1 / 1.12)), 90, 1320))
     else {
@@ -359,6 +420,8 @@ export function ChartEditor({ ref, chart, laneWidthPercent, currentTime, subdivi
 
   const regionAnchor = tool === 'region' ? chart.notes.find((note) => selectedIds.has(note.id) && dragPreview[note.id]) : undefined
   const regionDelta = regionAnchor ? dragPreview[regionAnchor.id].time - regionAnchor.time : 0
+  const shakes = useMemo(() => trackShakes(chart.effects), [chart.effects])
+  const shake = isPlaying && !preferences.reduceMotion ? shakeAt(shakes, timelineTime) : undefined
   const beatRows = lines.map((line) => {
     const position = ((line.index % subdivision) + subdivision) % subdivision
     const tone = line.major ? 'major' : subdivision === 3 || (subdivision % 2 === 0 && position === subdivision / 2) ? 'blue' : 'violet'
@@ -368,12 +431,7 @@ export function ChartEditor({ ref, chart, laneWidthPercent, currentTime, subdivi
 
   return <section className="chart-editor-stage">
     <div className="editor-body">
-      <aside className="density-overview" aria-label={text('音符密集度与吸附精度', 'Note density and snap precision')}>
-        <div className="density-stepper">
-          <GameButton size="icon-sm" onClick={() => onSubdivisionChange(1)} aria-label={text('提高吸附精度', 'Increase snap precision')}><ChevronUp /></GameButton>
-          <strong>1/{subdivision}</strong>
-          <GameButton size="icon-sm" onClick={() => onSubdivisionChange(-1)} aria-label={text('降低吸附精度', 'Decrease snap precision')}><ChevronDown /></GameButton>
-        </div>
+      <aside className="density-overview" aria-label={text('音符密集度', 'Note density')}>
         {overlaps.times.length > 0 && <GameButton size="sm" className="editor-overlap-warning"
           aria-label={text(...editorOverlapCopy.locate)} title={text(...editorOverlapCopy.locate)}
           onClick={() => {
@@ -402,13 +460,25 @@ export function ChartEditor({ ref, chart, laneWidthPercent, currentTime, subdivi
           <div className="minimap-window" style={{ bottom: `${clamp(timelineTime / chart.duration * 100, 0, 94)}%` }} />
         </div>
         <div className="editor-position">
-          <span>{isPlaying ? text('播放中', 'Playing') : text('判定线', 'Judgment')}</span>
+          <span title={isPlaying ? text('播放中', 'Playing') : text('判定线', 'Judgment')}>{Number(bpmAtTime(chart, timelineTime).toFixed(2))} BPM</span>
           <time>{formatOverviewTime(timelineTime)} / {formatOverviewTime(chart.duration)}</time>
         </div>
       </aside>
-      <div className="editor-track-space" style={{ '--editor-lane-width': `${laneWidth}%` } as React.CSSProperties}>
-        <div className={`lane-editor ${tool === 'region' || tool === 'tempo' || tool === 'effect' ? 'region-mode' : ''}`} ref={laneRef}>
-          <EffectMarkers effects={chart.effects} from={visibleRange.from} to={visibleRange.to} height={laneHeight} yAt={yAt} onEdit={onEffectEdit} />
+      <div className="editor-track-space" data-scroll-region>
+        <div className={`lane-editor ${tool === 'region' || tool === 'tempo' || tool === 'effect' || tool === 'shake' ? 'region-mode' : ''}`} ref={laneRef} style={{ width: laneWidth, transform: shakeTransform(shake) }}
+          onPointerDownCapture={tool === 'effect' || tool === 'shake' ? (event) => {
+            if ((event.target as Element).closest('.shake-marker, .effect-marker')) return
+            if (tool === 'shake') {
+              if (event.button !== 0 || event.isPrimary === false) return
+              event.stopPropagation()
+              if (event.pointerType === 'touch') startTouchPan(event, y => onShakeLine?.(pointerTime(y)))
+              else onShakeLine?.(pointerTime(event.clientY))
+            } else drawSpeed(event)
+          } : undefined}>
+          <div className="editor-lane-keys" aria-hidden>{editorLaneKeys.map((key, lane) =>
+            <span key={key}><kbd data-pending={holdStart?.lane === lane}>{key}</kbd></span>)}</div>
+          <EffectMarkers selectedShake={selectedShake} effects={chart.effects} from={visibleRange.from} to={visibleRange.to} height={laneHeight} yAt={yAt} onEdit={onEffectEdit} onDraw={drawSpeed} />
+          {speedRange && <div className="region-overlay speed-range" style={{ top: yAt(speedRange[1]), height: Math.max(2, yAt(speedRange[0]) - yAt(speedRange[1])) }} />}
           {region && <div className="region-overlay" style={{ top: yAt((region.end ?? region.start) + regionDelta), height: Math.max(2, (scrollPositionAtTime(chart, (region.end ?? region.start) + regionDelta) - scrollPositionAtTime(chart, region.start + regionDelta)) / 1000 * pps) }} />}
           <div className="beat-layer">{beatRows.map(({ line, top, tone, tempo }) =>
             <div key={line.index} className={`beat-line ${tone}${tempo ? ' tempo-change' : ''}`} style={{ top }} />,

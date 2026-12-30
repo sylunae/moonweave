@@ -14,12 +14,12 @@ import { useChart } from '../ChartProvider'
 import { beatAtTime } from '../tempoMap'
 import type { ChartNote } from '../types'
 import {
-  defaultNoteAnimation, isHitChannel, motionChannels, motionLimits, motionPreset, motionPresets, motionValue,
+  defaultNoteAnimation, isHitChannel, motionChannels, motionCurves, motionLimits, motionPreset, motionPresets, motionValue,
   validMotionValue, type Interpolation, type MotionChannel, type MotionKey, type MotionPreset, type NoteAnimation,
 } from './noteAnimation'
 
 const pageSize = 8
-const curves = ['step', 'linear', 'smooth'] as const
+
 const animationOf = (note: ChartNote) => note.animation ?? defaultNoteAnimation
 type PropertyLabel = (key: keyof typeof copy) => string
 type EditNotes = (patch: (note: ChartNote) => ChartNote | null) => boolean
@@ -50,7 +50,7 @@ function NumberProperty({ label, value, onCommit }: {
 }
 
 function withAnimation(note: ChartNote, animation?: NoteAnimation): ChartNote {
-  if (animation && (animation.speed !== 1 || Object.keys(animation.keys).length)) return { ...note, animation }
+  if (animation && (animation.independent || animation.speed !== 1 || Object.keys(animation.keys).length)) return { ...note, animation }
   if (!note.animation) return note
   const { animation: _, ...rest } = note
   return rest
@@ -66,6 +66,7 @@ export default function NotePropertiesPanel({ notes }: { notes: ChartNote[] }) {
     ids: new Set(notes.map(note => note.id)),
     role: commonValue(notes, note => note.visualOnly ? 'visual' : 'play'),
     status: commonValue(notes, note => note.disabled ? 'disabled' : 'enabled'),
+    source: commonValue(notes, note => animationOf(note).independent ? 'independent' : 'follow'),
     speed: commonValue(notes, note => animationOf(note).speed),
     hasEffects: notes.some(note => note.animation),
     firstTime: notes.reduce((time, note) => Math.min(time, note.time), Infinity),
@@ -118,6 +119,20 @@ export default function NotePropertiesPanel({ notes }: { notes: ChartNote[] }) {
       }}>
         <ToggleGroupItem value="play">{label('play')}</ToggleGroupItem>
         <ToggleGroupItem value="visual">{label('visual')}</ToggleGroupItem>
+      </ToggleGroup>
+    </div>
+    <div className="note-property">
+      <span>{label('scrollSource')}</span>
+      <ToggleGroup type="single" value={selection.source ?? ''} aria-label={label('scrollSource')} variant="outline" size="sm" onValueChange={source => {
+        if (!source) return
+        edit(note => {
+          const { independent, ...animation } = animationOf(note)
+          if (!!independent === (source === 'independent')) return note
+          return withAnimation(note, source === 'independent' ? { ...animation, independent: true } : animation)
+        })
+      }}>
+        <ToggleGroupItem value="follow">{label('follow')}</ToggleGroupItem>
+        <ToggleGroupItem value="independent">{label('independent')}</ToggleGroupItem>
       </ToggleGroup>
     </div>
     <label className="note-property">
@@ -290,6 +305,7 @@ function KeyframeTrack({ channel, notes, label, edit, cursorBeat }: {
       <div className="note-keyframe-row" aria-hidden="true">
         <span>{label(timeLabel)}</span><span>{label('value')}</span><span>{label('interpolation')}</span>
       </div>
+      {channel === 'screenY' && <small className="text-xs text-muted-foreground">{label('screenHelp')}</small>}
       {frameRows.map(({ index, time, value, curve }) => {
         const fieldLabel = (key: keyof typeof copy) => `${label(key)} · ${index + 1}`
         return <div className="note-keyframe-row" key={index}>
@@ -302,7 +318,7 @@ function KeyframeTrack({ channel, notes, label, edit, cursorBeat }: {
             patchFrame(index, { value })
           }} />
           <GameSelect label={fieldLabel('interpolation')} value={curve ?? ''} placeholder="-"
-            options={curves.map(key => [key, label(key)] as const)}
+            options={motionCurves.map(key => [key, label(key)] as const)}
             onValueChange={curve => patchFrame(index, { curve: curve as Interpolation })} />
           <Button variant="ghost" size="icon-sm" aria-label={fieldLabel('remove')} onClick={() => patchFrame(index, null)}><Trash2 /></Button>
         </div>

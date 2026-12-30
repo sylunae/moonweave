@@ -8,9 +8,9 @@ const TILTED_TRACK_HALF_WIDTH = 0.86
 const PORTRAIT_TRACK_MAX_WIDTH = 480
 export type PlaytestTrackLayout = 'tilted' | 'portrait' | 'compact'
 
-export function resolvePlaytestTrackLayout(portrait: boolean, canChoose: boolean, trackMode: 'tilted' | 'vertical') {
-  if (portrait) return 'portrait'
-  return canChoose && trackMode === 'vertical' ? 'compact' : 'tilted'
+export function resolvePlaytestTrackLayout(portrait: boolean, phone: boolean, mode: 'auto' | 'tilted' | 'vertical'): PlaytestTrackLayout {
+  if (mode === 'tilted' || (mode === 'auto' && phone && !portrait)) return 'tilted'
+  return portrait ? 'portrait' : 'compact'
 }
 
 export function normalizeLaneTilt(laneTilt: number) {

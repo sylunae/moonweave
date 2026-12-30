@@ -6,7 +6,7 @@ import type { ChartNote } from './types'
 interface ChartClipboard {
   chartId: string
   tempo: TempoSource
-  firstTime: number
+  anchorTime: number
   anchorBeat: number
   notes: ChartNote[]
   effects: ChartEffect[]
@@ -18,10 +18,10 @@ export function readChartClipboard() { return clipboard }
 
 export function copyChartSelection(chartId: string, chart: TempoSource, notes: ChartNote[], effects: ChartEffect[], regionStart: number | undefined, subdivision: number) {
   const { bpm, offset, duration, bpmChanges } = chart
-  const firstTime = [...notes, ...effects].reduce((earliest, item) => Math.min(earliest, item.time), Infinity)
-  const startBeat = beatAtTime(chart, regionStart ?? firstTime)
+  const anchorTime = regionStart ?? [...notes, ...effects].reduce((earliest, item) => Math.min(earliest, item.time), Infinity)
+  const startBeat = beatAtTime(chart, anchorTime)
   const anchorBeat = regionStart === undefined ? Math.round(startBeat * subdivision) / subdivision : startBeat
-  clipboard = { chartId, tempo: { bpm, offset, duration, bpmChanges }, firstTime, anchorBeat, notes, effects }
+  clipboard = { chartId, tempo: { bpm, offset, duration, bpmChanges }, anchorTime, anchorBeat, notes, effects }
   return clipboard
 }
 
@@ -31,7 +31,7 @@ export function mapChartSelection(selection: ChartClipboard, targetId: string, t
   const beatOffset = targetBeat - selection.anchorBeat
   const mapTime = acrossSongs
     ? (time: number) => remapBeatTime(selection.tempo, target, time, beatOffset)
-    : (time: number) => time + (start - selection.firstTime)
+    : (time: number) => time + (start - selection.anchorTime)
   const place = <T extends ChartNote | ChartEffect>(item: T): T => ({
     ...item,
     id: crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,

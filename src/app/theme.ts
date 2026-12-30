@@ -1,6 +1,8 @@
 export interface ThemePalette {
   previewStage: string
   previewNote: string
+  playNoteCyan: string
+  playNotePurple: string
   editorNoteBlue: string
   editorNotePurple: string
   bg: string
@@ -16,6 +18,9 @@ export interface ThemePalette {
   brand: string
   accentSoft: string
   accentDeep: string
+  judgmentPerfect: string
+  judgmentGood: string
+  judgmentMiss: string
   redZone: string
   danger: string
   dangerSoft: string
@@ -31,6 +36,8 @@ export interface ThemePalettes {
 export const themeColorFields: Array<{ key: keyof ThemePalette; label: string }> = [
   { key: 'previewStage', label: '试听轨道背景' },
   { key: 'previewNote', label: '试听音符与光晕' },
+  { key: 'playNoteCyan', label: '游玩青色音符' },
+  { key: 'playNotePurple', label: '游玩紫色音符' },
   { key: 'editorNoteBlue', label: '制谱蓝色音符' },
   { key: 'editorNotePurple', label: '制谱紫色音符' },
   { key: 'bg', label: '页面背景' },
@@ -46,6 +53,9 @@ export const themeColorFields: Array<{ key: keyof ThemePalette; label: string }>
   { key: 'brand', label: '品牌主色' },
   { key: 'accentSoft', label: '浅强调色' },
   { key: 'accentDeep', label: '深强调色' },
+  { key: 'judgmentPerfect', label: '完美判定' },
+  { key: 'judgmentGood', label: '良好判定' },
+  { key: 'judgmentMiss', label: '失误判定' },
   { key: 'redZone', label: '红区音符' },
   { key: 'danger', label: '危险状态' },
   { key: 'dangerSoft', label: '危险背景' },
@@ -55,17 +65,21 @@ export const themeColorFields: Array<{ key: keyof ThemePalette; label: string }>
 
 export const themeColorLabelsEn: Record<keyof ThemePalette, string> = {
   previewStage: 'Preview track background', previewNote: 'Preview notes and glare',
+  playNoteCyan: 'Cyan gameplay notes', playNotePurple: 'Purple gameplay notes',
   editorNoteBlue: 'Blue editor notes', editorNotePurple: 'Purple editor notes',
   bg: 'Page background', surface: 'Primary surface', surface2: 'Secondary surface', surface3: 'Accent surface', warning: 'Warning and drafts', sidebarBg: 'Settings navigation',
   text: 'Primary text', mutedText: 'Secondary text', faint: 'Faint text', line: 'Borders and dividers', brand: 'Brand color',
+  judgmentPerfect: 'Perfect judgment', judgmentGood: 'Good judgment', judgmentMiss: 'Miss judgment',
   redZone: 'Red zone notes', accentSoft: 'Soft accent', accentDeep: 'Deep accent', danger: 'Danger state', dangerSoft: 'Danger background', success: 'Success state', successSoft: 'Success background',
 }
 
 export const themeCssVariables: Record<keyof ThemePalette, string> = {
   previewStage: '--preview-stage', previewNote: '--preview-note',
+  playNoteCyan: '--play-note-cyan', playNotePurple: '--play-note-purple',
   editorNoteBlue: '--editor-note-blue', editorNotePurple: '--editor-note-purple',
   bg: '--bg', surface: '--surface', surface2: '--surface-2', surface3: '--surface-3', warning: '--warning', sidebarBg: '--sidebar-bg',
   text: '--text', mutedText: '--muted-text', faint: '--faint', line: '--line', brand: '--brand',
+  judgmentPerfect: '--judgment-perfect', judgmentGood: '--judgment-good', judgmentMiss: '--judgment-miss',
   redZone: '--red-zone', accentSoft: '--accent-soft', accentDeep: '--accent-deep', danger: '--danger', dangerSoft: '--danger-soft',
   success: '--success', successSoft: '--success-soft',
 }
@@ -73,17 +87,21 @@ export const themeCssVariables: Record<keyof ThemePalette, string> = {
 export const defaultThemePalettes: ThemePalettes = {
   light: {
     previewStage: '#040610', previewNote: '#ffffff',
+    playNoteCyan: '#72c6db', playNotePurple: '#ae9bdd',
     editorNoteBlue: '#31d7ff', editorNotePurple: '#b788ff',
     bg: '#eef2ff', surface: '#ffffff', surface2: '#e5e9f7', surface3: '#d9deef', warning: '#966319', sidebarBg: '#e7ebf8',
     text: '#101522', mutedText: '#596176', faint: '#747b93', line: '#c9d0e4', brand: '#0786a5',
+    judgmentPerfect: '#ffd54a', judgmentGood: '#45ceff', judgmentMiss: '#ff5078',
     accentSoft: '#d7f7ff', accentDeep: '#075b70', redZone: '#a81d35', danger: '#bd285d', dangerSoft: '#ffe1eb',
     success: '#26744d', successSoft: '#dff7e9',
   },
   dark: {
     previewStage: '#040610', previewNote: '#ffffff',
+    playNoteCyan: '#72c6db', playNotePurple: '#ae9bdd',
     editorNoteBlue: '#31d7ff', editorNotePurple: '#b788ff',
     bg: '#070911', surface: '#0d101b', surface2: '#111522', surface3: '#171b29', warning: '#f4be67', sidebarBg: '#090c15',
     text: '#eef2ff', mutedText: '#747b93', faint: '#525a70', line: '#252a3a', brand: '#28d7ff',
+    judgmentPerfect: '#ffd54a', judgmentGood: '#45ceff', judgmentMiss: '#ff5078',
     accentSoft: '#102733', accentDeep: '#8aeaff', redZone: '#b82540', danger: '#ff568f', dangerSoft: '#311521',
     success: '#67e8a4', successSoft: '#10271d',
   },

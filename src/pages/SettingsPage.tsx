@@ -85,7 +85,8 @@ export default function SettingsPage({ onBackToPlay }: { onBackToPlay?: () => vo
 
   const { preferences, setPreferences, resetPreferences } = usePreferences()
   const { language, text } = useI18n()
-  const { portrait, canChooseTrackMode } = usePlaytestViewport()
+  const { trackLayout } = usePlaytestViewport(preferences)
+  const autoTrackLabel = text(playSettingsCopy.autoTrackMode.zh, playSettingsCopy.autoTrackMode.en)
   const trackModeLabel = text(playSettingsCopy.trackMode.zh, playSettingsCopy.trackMode.en)
   const trackBackgroundDimmingLabel = text(playSettingsCopy.trackBackgroundDimming.zh, playSettingsCopy.trackBackgroundDimming.en)
   const judgmentDisplayLabel = text(playSettingsCopy.judgmentDisplay.zh, playSettingsCopy.judgmentDisplay.en)
@@ -144,7 +145,12 @@ export default function SettingsPage({ onBackToPlay }: { onBackToPlay?: () => vo
           <div className="settings-title"><span><Gauge size={18} /></span><div><h3>{text('轨道与音符', 'Track and notes')}</h3></div></div>
           <PlaySettingSlider label={text('音符下落速度', 'Note scroll speed')} description={text('控制游玩时音符的视觉速度', 'Controls the visual speed of notes during play')}
             min={4} max={12} step={.5} value={preferences.noteScrollSpeed} onCommit={(noteScrollSpeed) => setPreferences((current) => ({ ...current, noteScrollSpeed }))} />
-          {canChooseTrackMode && <div className="config-block">
+          <div className="setting-row">
+            <div><strong>{autoTrackLabel}</strong><p>{text(playSettingsCopy.autoTrackHint.zh, playSettingsCopy.autoTrackHint.en)}</p></div>
+            <Switch aria-label={autoTrackLabel} checked={preferences.autoTrackMode}
+              onCheckedChange={(autoTrackMode) => setPreferences((current) => ({ ...current, autoTrackMode }))} />
+          </div>
+          {!preferences.autoTrackMode && <div className="config-block">
             <span>{trackModeLabel}</span>
             <Select value={preferences.trackMode} onValueChange={(trackMode) => {
               if (trackMode === 'tilted' || trackMode === 'vertical') setPreferences((current) => ({ ...current, trackMode }))
@@ -156,7 +162,7 @@ export default function SettingsPage({ onBackToPlay }: { onBackToPlay?: () => vo
               </SelectContent>
             </Select>
           </div>}
-          {!portrait && (!canChooseTrackMode || preferences.trackMode === 'tilted') &&
+          {trackLayout === 'tilted' &&
             <PlaySettingSlider label={text('轨道倾斜度', 'Lane tilt')} description={text('只改变透视，不影响判定', 'Changes perspective without affecting judgment')}
               min={1} max={45} value={Math.max(1, preferences.laneTilt)} unit="°" onCommit={(laneTilt) => setPreferences((current) => ({ ...current, laneTilt }))} />}
           <div className="setting-row">

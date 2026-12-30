@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { motionValue, type MotionKey, type NoteAnimation } from '@/features/chart/effects/noteAnimation'
+import { motionPreset, motionValue, type MotionKey, type NoteAnimation } from '@/features/chart/effects/noteAnimation'
 import { scrollSpeedMap } from '@/features/chart/effects/scrollSpeed'
 import { DEFAULT_CHART, normalizeChart, type ChartNote } from '@/features/chart/types'
 import { compileMotion, MotionGeometry } from '@/features/playtest/noteMotion'
@@ -10,6 +10,42 @@ import { editSnapshot, restoreEdit, shiftChartOffset } from '@/features/chart/ed
 import { beatAtTime, retimeInitialBpm } from '@/features/chart/tempoMap'
 
 const key = (at: number, value: number, curve: MotionKey['curve'] = 'step'): MotionKey => ({ at, value, curve })
+it('pins the dive in screen space, ignores global scroll and reaches judgment with an 8:1 speed change', () => {
+  const animation = motionPreset('dive', 10)
+  const hold: ChartNote = { ...note, animation, kind: 'hold', endTime: 5250 }
+  const global = scrollSpeedMap([{ id: 'fast', type: 'scrollSpeed', time: 4000, multiplier: 10, transition: 'instant' }])
+  const group = new MotionGeometry(animation, [hold], global, DEFAULT_CHART)
+  expect(group.motion.positionAt(4500) - group.motion.positionAt(4000)).toBeCloseTo(500)
+  expect(group.motion.positionAt(5000) - group.motion.positionAt(4750)).toBeCloseTo(2000)
+  expect(group.motion.positionAt(5250) - group.motion.positionAt(5000)).toBeCloseTo(250)
+  for (const tilt of [0, 45]) {
+    const distance = (time: number) => {
+      const hits: VisualNote[] = []
+      const p = global.positionAt(time)
+      group.append(hits, time, time / 500, 1000, p, p - 1, p + 1001, tilt)
+      expect(hits[0].endTime! - hits[0].head!).toBeCloseTo(250)
+      const length = hits[0].endTime! + hits[0].tailExtension! - hits[0].head!
+      // Full four-beat stem even during the initial ease-out and normal drift.
+      expect(length).toBeCloseTo(2000)
+      return (hits[0].head! + hits[0].shift! - p) / 1000
+    }
+    const y = (t: number) => tilt ? 86 * (0.18 ** distance(t) - 0.18) / 0.82 : 86 * (1 - distance(t))
+    expect(y(4000)).toBeCloseTo(0)
+    expect(y(4125)).toBeCloseTo(17.5)
+    expect(y(4250)).toBeCloseTo(20)
+    expect(y(4749.99)).toBeCloseTo(y(4750), 2)
+    expect(distance(4750) - distance(4800)).toBeCloseTo(8 * (distance(4700) - distance(4750)))
+    expect(y(5000)).toBeCloseTo(86)
+    for (const time of [5125, 5250, 4700]) {
+      const hits: VisualNote[] = []
+      const p = global.positionAt(time)
+      group.append(hits, time, time / 500, 1000, p, p - 1000, p + 1001, tilt)
+      expect(hits[0].tailExtension).toBeCloseTo(7 * Math.min(250, 5250 - time))
+      expect(hits[0].sourceEndTime).toBe(5250)
+    }
+  }
+})
+
 const slow: NoteAnimation = { speed: 0.4, keys: {} }
 const note: ChartNote = { id: 'a', kind: 'note', time: 5000, lane: 0 }
 const normal = scrollSpeedMap([])

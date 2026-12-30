@@ -14,7 +14,7 @@ export function shiftChartOffset(chart: Chart, offset: number): Chart {
     if (notes.some(beforeStart) || effects.some(beforeStart)) throw new Error('Offset would move chart events before zero')
     return {
       notes: notes.map((n) => ({ ...n, time: n.time + delta, ...(n.endTime === undefined ? {} : { endTime: n.endTime + delta }) })),
-      effects: effects.map((e) => ({ ...e, time: e.time + delta, ...(e.endTime === undefined ? {} : { endTime: e.endTime + delta }) })),
+      effects: effects.map(e => e.endTime === undefined ? { ...e, time: e.time + delta } : { ...e, time: e.time + delta, endTime: e.endTime + delta }),
     }
   }
   if (chart.bpmChanges.some(beforeStart)) throw new Error('Offset would move chart events before zero')

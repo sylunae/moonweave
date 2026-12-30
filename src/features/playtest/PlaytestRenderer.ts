@@ -1,4 +1,4 @@
-import { defaultThemePalettes } from '@/app/theme'
+import { defaultThemePalettes, themeCssVariables } from '@/app/theme'
 import { beatAtTime } from '@/features/chart/tempoMap'
 import { motionValue, type NoteAnimation } from '@/features/chart/effects/noteAnimation'
 import { groupNoteMotion, MotionGeometry } from './noteMotion'
@@ -6,7 +6,7 @@ import type { ChartEffect } from '@/features/chart/effects/scrollSpeed'
 import { createSpeedBeatPositions, createSpeedGeometry, type VisualNote } from './speedGeometry'
 import type { BpmChange, ChartNote } from '@/features/chart/types'
 import { getPlaytestTrackScale, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, normalizeLaneTilt, TRACK_TOP_SCALE_RANGE, type PlaytestTrackLayout } from './playtestGeometry'
-import { NOTE_APPEARANCE, NOTE_GLOW_PADDING } from './noteAppearance'
+import { NOTE_APPEARANCE } from './noteAppearance'
 import type { PlaytestOpeningTrace } from './openingTrace'
 
 const NOTE_STRIDE = 8
@@ -15,7 +15,7 @@ const ANIMATED_HOLD = 2
 const ACTIVE_HOLD = 1
 const ACTIVE_HIT_IMAGE = 2
 const INITIAL_NOTE_BUFFER_FLOATS = 256
-// Admit notes before their padded quad reaches the top edge, especially on
+// Admit notes before their quad reaches the top edge, especially on
 // shallow perspective where many milliseconds project to only a few pixels.
 const NOTE_ENTRY_OVERSCAN = 1.15
 const MAX_VISIBLE_BEATS = 256
@@ -25,7 +25,7 @@ const TRACK_BOUNDARY_VERTICES = [
   -1, 0, -1, 0.86, -1, 0.86, -1, 1,
   1, 0, 1, 0.86, 1, 0.86, 1, 1,
 ]
-const LANE_COLORS = [
+const LANE_GLOW_COLORS = [
   [0.192, 0.843, 1, 1],
   [0.718, 0.533, 1, 1],
   [0.718, 0.533, 1, 1],
@@ -126,15 +126,15 @@ vec2 projectTrack(float lanePosition, float screenY) {
 void main() {
   float lane = iNote.x;
   bool hold = iNote.w > 0.5;
-  float noteWidth = max(1.0, 0.84 * uTrackWidth * uViewportSize.x / 4.0);
-  float glowPadding = ${NOTE_GLOW_PADDING};
-  vLaneX = mix(-glowPadding / noteWidth, 1.0 + glowPadding / noteWidth, aCorner.x);
-  float lanePosition = (lane + 0.5 + (vLaneX - 0.5) * 0.84) / 4.0;
+  const float laneFill = 0.86;
+  float noteWidth = max(1.0, laneFill * uTrackWidth * uViewportSize.x / 4.0);
+  vLaneX = aCorner.x;
+  float lanePosition = (lane + 0.5 + (vLaneX - 0.5) * laneFill) / 4.0;
   float headBottom = visualScreenY(iNote.y);
   float tailY = hold ? visualScreenY(iNote.z) : headBottom;
   float headScale = max(0.0, trackScaleAt(headBottom));
-  float maxHeadHeight = min(54.0, uViewportSize.y * 0.085);
-  float headHeight = min(maxHeadHeight, max(12.0, noteWidth * 0.34)) * headScale / uViewportSize.y;
+  float maxHeadHeight = min(48.0, uViewportSize.y * 0.07);
+  float headHeight = min(maxHeadHeight, max(10.0, noteWidth * 0.27)) * headScale / uViewportSize.y;
   float headTop = headBottom - headHeight;
   float lowerY = hold ? max(headBottom, visualScreenY(iMotion.x)) : headBottom;
   bool clipAtJudgment = iActive == ${ACTIVE_HOLD}.0;
@@ -147,18 +147,14 @@ void main() {
   }
   vMotion = vec2(lowerY, iMotion.y);
   vNoteBounds = vec4(headTop, headBottom, tailY, noteWidth);
-  // Pad the same instance quad for the local halo. The solid head still ends
-  // at its timing line and the hold body begins exactly at the tail time.
   float top = min(headTop, tailY);
-  float topPadding = glowPadding * max(0.0, trackScaleAt(top)) / uViewportSize.y;
-  float bottomPadding = glowPadding * headScale / uViewportSize.y;
   // Long holds can extend far past the top of the viewport. Once their
   // projected scale crosses zero the left and right vertices swap, turning
   // the quad into large triangles, so trim the off-screen extent.
   // Ordinary held notes clip at the judgment line. Hit images can travel past it.
   float clipBottom = clipAtJudgment ? ${JUDGMENT_LINE_Y} : 1.05;
-  float bottomY = clamp(lowerY + bottomPadding, -0.05, clipBottom);
-  float topY = clamp(top - topPadding, -0.05, clipBottom);
+  float bottomY = clamp(lowerY, -0.05, clipBottom);
+  float topY = clamp(top, -0.05, clipBottom);
   float screenY = mix(bottomY, topY, aCorner.y);
   float perspectiveW = 1.0 / trackScaleAt(screenY);
   vec2 position = projectTrack(lanePosition, screenY);
@@ -189,43 +185,15 @@ ${NOTE_APPEARANCE}
 void main() {
   vec3 color = (vColor > 3.5 ? uRedColor : uColors[int(vColor + 0.5)]).rgb;
   float screenY = vScreenYTimesW * gl_FragCoord.w;
-  // The reciprocal clip-space W is the projected track scale at this pixel.
-  float scale = gl_FragCoord.w;
-  float halfWidth = vNoteBounds.w * scale * 0.5;
-  float x = (vLaneX - 0.5) * 2.0 * halfWidth;
-  vec2 pixel = fwidth(vec2(x, screenY * uViewportSize.y));
-  float antialias = max(0.35, 0.55 * max(pixel.x, pixel.y));
-  float near = smoothstep(0.0, ${JUDGMENT_LINE_Y}, screenY);
-  float isHeld = step(0.5, vActive);
-  color *= mix(0.89, 1.0, near);
-  float glowRadius = mix(6.0, 11.0, near) * scale;
-  float glowStrength = mix(0.43, 0.85, near);
-
-  float headTop = vNoteBounds.x;
-  float headBottom = vNoteBounds.y;
-  float tailY = vNoteBounds.z;
-  float bodyBottom = vMotion.x > headBottom ? vMotion.x : mix(headTop, headBottom, 0.27);
-  // Inset the body so its straight edges meet inside the rounded head.
-  float bodyHalfWidth = halfWidth * 0.88;
-  vec4 body = vec4(0.0);
-  if (tailY < bodyBottom && screenY < bodyBottom + glowRadius / uViewportSize.y) {
-    float height = (bodyBottom - tailY) * uViewportSize.y;
-    float y = (screenY - tailY) * uViewportSize.y - height * 0.5;
-    body = shadeHoldBody(color, vec2(x, y), vec2(bodyHalfWidth, height * 0.5),
-      antialias, glowRadius, glowStrength, isHeld);
+  float opacity = vMotion.y;
+  if (screenY < vNoteBounds.x || screenY > vNoteBounds.y) {
+    // Only the stem extends outside the solid head, including on reverse holds.
+    float width = vNoteBounds.w * gl_FragCoord.w;
+    float side = min(vLaneX, 1.0 - vLaneX) * width;
+    float end = min(screenY - vNoteBounds.z, vMotion.x - screenY) * uViewportSize.y;
+    opacity *= holdOpacity(side, end, step(0.5, vActive));
   }
-
-  if (screenY < headTop - glowRadius / uViewportSize.y || screenY > headBottom + glowRadius / uViewportSize.y) {
-    outColor = body;
-    outColor.a *= vMotion.y;
-    return;
-  }
-  float height = (headBottom - headTop) * uViewportSize.y;
-  float y = (screenY - headTop) * uViewportSize.y - height * 0.5;
-  vec4 head = shadeNoteHead(color, vec2(x, y), vec2(halfWidth, height * 0.5),
-    antialias, glowRadius, glowStrength);
-  outColor = noteOver(head, body);
-  outColor.a *= vMotion.y;
+  outColor = vec4(color, opacity);
 }`
 
 const TRACK_VERTEX = `#version 300 es
@@ -352,7 +320,7 @@ export class PlaytestRenderer {
   private readonly noteInstances: WebGLBuffer
   private readonly buffers: WebGLBuffer[] = []
   private trackGeometry: ReturnType<typeof getPlaytestViewportGeometry>
-  private readonly palette = new Float32Array(LANE_COLORS.flat())
+  private readonly palette: Float32Array
   private readonly frameTimes = new Float32Array(512)
   private readonly hiddenNotes = new Set<string>()
   private readonly startedHolds = new Set<string>()
@@ -400,9 +368,16 @@ export class PlaytestRenderer {
     if (this.options.transparentBackground) gl.clearColor(0, 0, 0, 0)
     else gl.clearColor(0.012, 0.018, 0.045, 1)
     this.trackGeometry = getPlaytestViewportGeometry(options.trackLayout ?? 'tilted', options.laneTilt, options.scrollSpeed, 1, 1)
-    const token = getComputedStyle(options.canvas).getPropertyValue('--red-zone').trim()
-    const color = Number.parseInt((/^#[0-9a-f]{6}$/i.test(token) ? token : defaultThemePalettes.dark.redZone).slice(1), 16)
-    this.redColor = [(color >> 16 & 255) / 255, (color >> 8 & 255) / 255, (color & 255) / 255, 1]
+    const style = getComputedStyle(options.canvas)
+    const noteColor = (key: 'playNoteCyan' | 'playNotePurple' | 'redZone') => {
+      const token = style.getPropertyValue(themeCssVariables[key]).trim()
+      const color = Number.parseInt((/^#[0-9a-f]{6}$/i.test(token) ? token : defaultThemePalettes.dark[key]).slice(1), 16)
+      return [(color >> 16 & 255) / 255, (color >> 8 & 255) / 255, (color & 255) / 255, 1]
+    }
+    const cyan = noteColor('playNoteCyan')
+    const purple = noteColor('playNotePurple')
+    this.palette = new Float32Array([...cyan, ...purple, ...purple, ...cyan])
+    this.redColor = noteColor('redZone')
     this.renderScale = Math.max(0.72, Math.min(1, options.initialRenderScale ?? 1))
     this.notes = [...options.notes].sort((a, b) => a.time - b.time)
     this.geometry = createSpeedGeometry(this.notes.filter(note => !note.animation), options.effects)
@@ -617,7 +592,7 @@ export class PlaytestRenderer {
     const candidates = this.geometry.visible(from, to, this.visibleCandidates)
     if (this.motionBatches.length) {
       const beat = beatAtTime(this.options, time)
-      for (const batch of this.motionBatches) batch.append(candidates, time, beat, horizon, position, from, to)
+      for (const batch of this.motionBatches) batch.append(candidates, time, beat, horizon, position, from, to, this.options.laneTilt)
     }
     const recorded = this.options.getRecordedNotes?.()
     const firstRecorded = recorded ? lowerBound(recorded, time - horizon * 1.1) : 0
@@ -644,7 +619,7 @@ export class PlaytestRenderer {
         const shift = note.shift ?? 0
         const remaining = note.animation && note.kind === 'hold' && this.startedHolds.has(note.sourceId) && time > note.sourceTime
           ? this.motionByNote.get(note.sourceId)?.motion.bounds(Math.min(time, note.sourceEndTime), note.sourceEndTime) : undefined
-        write(note.lane); write((remaining?.head ?? note.head ?? note.time) + shift); write((remaining?.high ?? note.endTime ?? note.time) + shift)
+        write(note.lane); write((remaining?.head ?? note.head ?? note.time) + shift); write((remaining?.high ?? note.endTime ?? note.time) + (note.tailExtension ?? 0) + shift)
         write(note.kind === 'hold' ? (note.head === undefined ? 1 : ANIMATED_HOLD) : 0)
         write(note.red ? 4 : note.lane); write(this.activeHolds.has(note.sourceId) ? ACTIVE_HOLD : 0)
         write((remaining?.low ?? note.time) + shift); write(note.opacity ?? 1)
@@ -693,7 +668,7 @@ export class PlaytestRenderer {
     gl.useProgram(program)
     gl.bindVertexArray(this.glowVao)
     for (const lane of lanes) {
-      const color = LANE_COLORS[lane]
+      const color = LANE_GLOW_COLORS[lane]
       gl.uniform3f(uniforms.uColor, color[0], color[1], color[2])
       gl.drawArrays(gl.TRIANGLES, lane * this.glowVerticesPerLane, this.glowVerticesPerLane)
       this.drawCalls++

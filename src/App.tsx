@@ -86,7 +86,7 @@ export default function App({ showEarlyAccessNotice }: { showEarlyAccessNotice: 
 
   return <TooltipProvider><ChartProvider><PlatformProvider>
     <div className={`app-shell${hasAppTitlebar ? ' has-app-titlebar' : ''}`}>
-      {hasAppTitlebar && route !== 'playtest' && <header className="app-titlebar"><div className="app-titlebar-drag" /><span>{appConfig.titlebar}</span></header>}
+      {hasAppTitlebar && route !== 'playtest' && route !== 'editor' && <header className="app-titlebar"><div className="app-titlebar-drag" /><span>{appConfig.titlebar}</span></header>}
       {showNavigation && <AppNavigation route={route} />}
       {(route === 'playtest' || settingsFromPlay) && <main className="content-shell route-playtest" hidden={settingsFromPlay}>
         <Suspense fallback={<PageLoader />}>

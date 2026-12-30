@@ -350,13 +350,14 @@ it('shows only the latest judgment at center even after the combo breaks', async
   await start()
   tap(0.5, 'f')
   expect(screen.getByText('Perfect').closest('.playtest-judgment.centered')).toBeTruthy()
+  expect(document.querySelector<HTMLElement>('.playtest-page')?.style.getPropertyValue('--judgment-duration')).toBe('400ms')
   expect(document.querySelector('.playtest-hit-effect')).toBeTruthy()
   expect(combo()).toBe('1')
 
   await frame(801)
   expect(screen.queryByText('Perfect')).toBeNull()
   expect(screen.getByText('Miss').closest('.playtest-judgment.centered')).toBeTruthy()
-  expect(screen.getByText('Late')).toBeTruthy()
+  expect(screen.getByText('SLOW')).toBeTruthy()
   expect(combo()).toBe('0')
 })
 
@@ -369,17 +370,17 @@ it('replays the pop and replaces the timing text during dense repeated judgments
   tap(0.5)
   const firstResult = screen.getByText('Good')
   expect(firstResult.closest('.playtest-judgment.centered')?.previousElementSibling?.textContent).toBe('1')
-  expect(firstResult.contains(screen.getByText('Early'))).toBe(true)
+  expect(firstResult.contains(screen.getByText('FAST'))).toBe(true)
 
   tap(0.59, 'f')
   const nextResult = screen.getByText('Good')
   expect(nextResult).not.toBe(firstResult)
-  expect(nextResult.contains(screen.getByText('Late'))).toBe(true)
-  expect(screen.queryByText('Early')).toBeNull()
+  expect(nextResult.contains(screen.getByText('SLOW'))).toBe(true)
+  expect(screen.queryByText('FAST')).toBeNull()
 
   tap(0.75)
   expect(screen.getByText('Perfect')).toBeTruthy()
-  expect(screen.queryByText('Late')).toBeNull()
+  expect(screen.queryByText('SLOW')).toBeNull()
 })
 
 it('keeps the compact mobile hold sprite mounted across scoring ticks without spawning a tap sprite', async () => {

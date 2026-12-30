@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeEffects, scrollSpeedMap, type ChartEffect } from '@/features/chart/effects/scrollSpeed'
+import { normalizeEffects, scrollSpeedMap, type ScrollSpeedEffect as ChartEffect } from '@/features/chart/effects/scrollSpeed'
 import { normalizeChart } from '@/features/chart/types'
 import { beatAtTime, holdTickTimes, retimeInitialBpm, scrollPositionAtTime } from '@/features/chart/tempoMap'
 import { editSnapshot, restoreEdit, shiftChartOffset } from '@/features/chart/editHistory'
@@ -11,6 +11,21 @@ const instant = (id: string, time: number, multiplier: number): ChartEffect => (
 const ramp = (id: string, time: number, endTime: number, multiplier: number): ChartEffect => ({ ...instant(id, time, multiplier), transition: 'linear', endTime })
 
 describe('scroll speed effects', () => {
+  it('jumps at the exact ramp boundary without moving notes discontinuously, including after export', async () => {
+    const event = { ...ramp('jump', 1000, 2000, 1), startMultiplier: 2 }
+    const chart = normalizeChart({ duration: 4000, effects: [event] })
+    const restored = normalizeChart((await readChartPackage(await createChartPackage(chart, {}))).chart)
+    const map = scrollSpeedMap(restored.effects)
+    expect(map.speedBefore(1000)).toBe(1)
+    expect(map.speedAt(1000)).toBe(2)
+    expect(map.speedAt(1500)).toBe(1.5)
+    expect(map.speedAt(2000)).toBe(1)
+    expect(map.positionAt(1000)).toBe(1000)
+    expect(map.positionAt(2000)).toBe(2500)
+    expect(scrollSpeedMap([instant('prior', 0, 3), { ...event, startMultiplier: 0 }]).speedAt(1000)).toBe(0)
+    for (const startMultiplier of [-1, 11, NaN, '2']) expect(normalizeEffects([{ ...event, startMultiplier }])).toEqual([])
+  })
+
   it('applies easing to playback speed with continuous integrated distance and nonnegative stops', () => {
     for (const curve of ['easeIn', 'easeOut', 'easeInOut', 'custom'] as CurveName[]) {
       const event: ChartEffect = { ...ramp('curve', 1000, 3000, 0), curve, ...(curve === 'custom' ? { bezier: [0.3, 0.1, 0.7, 0.9] as [number, number, number, number] } : {}) }

@@ -24,11 +24,18 @@ describe('playtest perspective compensation', () => {
     expect(getPlaytestTrackHalfWidth(60)).toBeCloseTo(getPlaytestTrackHalfWidth(45))
   })
 
-  it('forces vertical portrait and permits compact vertical landscape on desktop', () => {
-    expect(resolvePlaytestTrackLayout(true, false, 'tilted')).toBe('portrait')
-    expect(resolvePlaytestTrackLayout(false, false, 'vertical')).toBe('tilted')
-    expect(resolvePlaytestTrackLayout(false, true, 'vertical')).toBe('compact')
-    expect(resolvePlaytestTrackLayout(false, true, 'tilted')).toBe('tilted')
+  it('tilts automatically only on landscape phones', () => {
+    expect(resolvePlaytestTrackLayout(false, false, 'auto')).toBe('compact')
+    expect(resolvePlaytestTrackLayout(true, false, 'auto')).toBe('portrait')
+    expect(resolvePlaytestTrackLayout(false, true, 'auto')).toBe('tilted')
+    expect(resolvePlaytestTrackLayout(true, true, 'auto')).toBe('portrait')
+  })
+
+  it.each([true, false])('honors manual layouts in both orientations (phone: %s)', phone => {
+    expect(resolvePlaytestTrackLayout(false, phone, 'vertical')).toBe('compact')
+    expect(resolvePlaytestTrackLayout(true, phone, 'vertical')).toBe('portrait')
+    expect(resolvePlaytestTrackLayout(false, phone, 'tilted')).toBe('tilted')
+    expect(resolvePlaytestTrackLayout(true, phone, 'tilted')).toBe('tilted')
   })
 
   it('bounds desktop vertical width and scales travel time with height', () => {

@@ -1,6 +1,7 @@
-export const motionChannels = ['speed', 'offset', 'opacity', 'hitOffset', 'hitOpacity'] as const
+export const motionChannels = ['speed', 'screenY', 'offset', 'opacity', 'hitOffset', 'hitOpacity'] as const
 export type MotionChannel = typeof motionChannels[number]
-export type Interpolation = 'step' | 'linear' | 'smooth'
+export const motionCurves = ['step', 'linear', 'smooth', 'easeOut'] as const
+export type Interpolation = typeof motionCurves[number]
 export interface MotionKey {
   /** Zero-based chart beat, or milliseconds since a successful hit for hit channels. */
   at: number
@@ -8,18 +9,24 @@ export interface MotionKey {
   curve: Interpolation
 }
 export interface NoteAnimation {
+  independent?: boolean
   speed: number
   keys: Partial<Record<MotionChannel, MotionKey[]>>
 }
 export const defaultNoteAnimation: NoteAnimation = { speed: 1, keys: {} }
 export const isHitChannel = (channel: MotionChannel) => channel === 'hitOffset' || channel === 'hitOpacity'
-export const motionPresets = ['slow', 'brake', 'stop', 'reverse', 'reveal', 'glitch', 'rebound'] as const
+export const motionPresets = ['dive', 'slow', 'brake', 'stop', 'reverse', 'reveal', 'glitch', 'rebound'] as const
 export type MotionPreset = typeof motionPresets[number]
 
 /** Presets expand into ordinary editable channels. Chart cues precede the first selected head. */
 export function motionPreset(preset: MotionPreset, beat: number): NoteAnimation {
   const key = (at: number, value: number, curve: Interpolation = 'step'): MotionKey => ({ at, value, curve })
   switch (preset) {
+    case 'dive': return { speed: 1, independent: true, keys: {
+      opacity: [key(beat - 8, 0), key(beat - 2, 100)],
+      screenY: [key(beat - 2, 0, 'easeOut'), key(beat - 1.5, 20)],
+      speed: [key(beat - 0.5, 8), key(beat, 1)],
+    } }
     case 'slow': return { speed: 0.4, keys: {} }
     case 'brake': return { speed: 1.5, keys: { speed: [key(beat - 3, 1.5, 'smooth'), key(beat - 1, 0.35)] } }
     case 'stop':
@@ -30,7 +37,7 @@ export function motionPreset(preset: MotionPreset, beat: number): NoteAnimation 
   }
 }
 export const motionLimits: Record<MotionChannel, readonly [number, number]> = {
-  speed: [-10, 10], offset: [-200, 200], opacity: [0, 100], hitOffset: [-200, 200], hitOpacity: [0, 100],
+  speed: [-10, 10], screenY: [0, 100], offset: [-200, 200], opacity: [0, 100], hitOffset: [-200, 200], hitOpacity: [0, 100],
 }
 export function validMotionValue(channel: MotionChannel, value: number) {
   const [min, max] = motionLimits[channel]
@@ -47,12 +54,12 @@ export function normalizeNoteAnimation(input: unknown): NoteAnimation | undefine
     const byTime = new Map<number, MotionKey>()
     for (const frame of frames) {
       if (!frame || !Number.isFinite(frame.at) || (isHitChannel(channel) && frame.at < 0)
-        || !validMotionValue(channel, frame.value) || !['step', 'linear', 'smooth'].includes(frame.curve)) continue
+        || !validMotionValue(channel, frame.value) || !motionCurves.includes(frame.curve)) continue
       byTime.set(frame.at, { at: frame.at, value: frame.value, curve: frame.curve })
     }
     if (byTime.size) keys[channel] = [...byTime.values()].sort((a, b) => a.at - b.at)
   }
-  return { speed: animation.speed, keys }
+  return { speed: animation.speed, keys, ...(animation.independent === true && { independent: true }) }
 }
 
 /** A key's curve controls the interval leading to the following key. */
@@ -67,5 +74,6 @@ export function motionValue(keys: MotionKey[] | undefined, at: number, fallback:
   const left = keys[lo - 1], right = keys[lo]
   if (!right || left.curve === 'step') return left.value
   const t = (at - left.at) / (right.at - left.at)
-  return left.value + (right.value - left.value) * (left.curve === 'smooth' ? t * t * (3 - 2 * t) : t)
+  const progress = left.curve === 'easeOut' ? 1 - (1 - t) ** 3 : left.curve === 'smooth' ? t * t * (3 - 2 * t) : t
+  return left.value + (right.value - left.value) * progress
 }

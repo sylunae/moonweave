@@ -9,6 +9,8 @@ export interface VisualNote extends ChartNote {
   sourceEndTime: number
   /** Signed motion indexes the full body range separately from the actual head. */
   head?: number
+  /** Extra visual length only. Keep indexed bounds and chart timing immutable. */
+  tailExtension?: number
   shift?: number
   opacity?: number
 }

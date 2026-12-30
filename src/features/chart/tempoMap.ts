@@ -156,7 +156,7 @@ export function retimeInitialBpm(chart: Chart, bpm: number): Chart {
   const next = { ...chart, bpm, bpmChanges }
   const retime = (time: number) => timeAtBeat(next, beatAtTime(chart, time), Math.min(0, chart.offset), Math.max(chart.duration * 2, time * 2 + 1))
   const retimeTrack = (track: Pick<Chart, 'notes' | 'effects'>) => ({
-    effects: track.effects.map((effect) => ({ ...effect, time: retime(effect.time), ...(effect.endTime === undefined ? {} : { endTime: retime(effect.endTime) }) })),
+    effects: track.effects.map(effect => effect.endTime === undefined ? { ...effect, time: retime(effect.time) } : { ...effect, time: retime(effect.time), endTime: retime(effect.endTime) }),
     notes: track.notes.map((note) => ({ ...note, time: retime(note.time), endTime: note.endTime === undefined ? undefined : retime(note.endTime) })),
   })
   return {

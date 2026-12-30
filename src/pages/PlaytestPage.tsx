@@ -1,6 +1,7 @@
-import { autoPlayCopy, playPauseCopy, redZoneCopy, settingsCopy, improvisationCopy as copy } from '@/config/app'
+import { autoPlayCopy, comboLabel, timingLabels, playPauseCopy, redZoneCopy, settingsCopy, improvisationCopy as copy } from '@/config/app'
 import { mergeRecording, recordingConflicts } from '@/features/chart/improvisation'
 import { correctImprovisedNotes } from '@/features/chart/improvisationCorrection'
+import { shakeAt, shakeTransform, trackShakes } from '@/features/chart/effects/trackShake'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { preload } from 'react-dom'
 import { ArrowLeft, Bot, Gauge, Pause, Play, RotateCcw, Settings, Sparkles } from 'lucide-react'
@@ -17,12 +18,13 @@ import { usePlatform } from '@/features/platform/PlatformProvider'
 import type { ChartNote } from '@/features/chart/types'
 import { holdTickTimes } from '@/features/chart/tempoMap'
 import { canPlayBackgroundVideo, syncBackgroundVideoTime as syncVideoTime } from '@/features/playtest/backgroundVideo'
+import { PLAYBACK_RATES, PlaytestRate } from '@/features/playtest/PlaytestRate'
 import { BufferedPlaytestAudio, canBufferDuration } from '@/features/playtest/bufferedAudio'
 import { PlaytestOpeningTrace } from '@/features/playtest/openingTrace'
 import { createRedZoneIndex, RED_HOLD_GRACE_MS, RedZoneTracker } from '@/features/playtest/redZones'
 import { PlaybackClock } from '@/features/playtest/PlaybackClock'
 import { PlaytestRenderer, type PlaytestStats } from '@/features/playtest/PlaytestRenderer'
-import { getPlaytestLaneCenterPercent, getPlaytestLanePositionPercent, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, resolvePlaytestTrackLayout, TOUCH_LANE_START_Y } from '@/features/playtest/playtestGeometry'
+import { getPlaytestLaneCenterPercent, getPlaytestLanePositionPercent, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, TOUCH_LANE_START_Y } from '@/features/playtest/playtestGeometry'
 import { accuracyFromUnits, judgmentUnits, scoreFromUnits, type Judgment } from '@/features/playtest/scoring'
 import { usePlaytestViewport } from '@/features/playtest/usePlaytestViewport'
 
@@ -30,6 +32,8 @@ const INITIAL_STATS: PlaytestStats = { fps: 0, backend: 'WebGL2', renderScale: 1
 const LANES = [0, 1, 2, 3] as const
 const PREROLL_MS = 1000
 const AUTO_TAP_HIGHLIGHT_MS = 85
+const JUDGMENT_MS = 400
+
 type FeedbackResult = Judgment | 'Red'
 type FeedbackSprite = 'tap' | 'red' | null
 type FeedbackTiming = 'Early' | 'Late'
@@ -74,9 +78,11 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const runStartTimeRef = useRef(Math.max(0, Math.min(currentTime, chart.duration)))
   const restartCopy = runStartTimeRef.current > 0 ? playPauseCopy.restartFromEntry : playPauseCopy.restart
   const showToast = editor.showToast
-  const { preferences } = usePreferences()
-  const { portrait, mobileWeb, canChooseTrackMode } = usePlaytestViewport()
-  const playbackRate = fromEditor && !formalSession ? preferences.playbackRate : 1
+  const { preferences, setPreferences } = usePreferences()
+  const { portrait, mobileWeb, trackLayout } = usePlaytestViewport(preferences)
+  const canChangeRate = fromEditor && !formalSession
+  const [rateReady, setRateReady] = useState(false)
+  const playbackRate = canChangeRate ? preferences.playtestPlaybackRate ?? 1 : 1
   const canBufferAudio = mobileWeb && typeof AudioContext !== 'undefined' && typeof OfflineAudioContext !== 'undefined'
   const [preparedAudio, setPreparedAudio] = useState<{ url: string; rate: number; status: AudioReadyState }>()
   const audioStatus = mobileWeb && audioUrl
@@ -139,7 +145,6 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     })
     return () => images.forEach((image) => { image.removeAttribute('src') })
   }, [tapSpriteSrc, holdSpriteSrc, notesHaveRed])
-  const trackLayout = resolvePlaytestTrackLayout(portrait, canChooseTrackMode, preferences.trackMode)
   const laneTilt = trackLayout === 'tilted' ? Math.max(1, preferences.laneTilt) : 0
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
   const particleAppearance = useParticleAppearance(preferences.particleAppearanceId)
@@ -444,10 +449,18 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     checkRedZones(now)
   }, [autoPlay, judgeHead, syncAutoLanes, redZones, checkRedZones, fakeHeads, fakeNotes, holdTicksById, noteById, notesByTime, registerJudgment, updateActiveHoldLanes, windows])
 
+  const trackRef = useRef<HTMLDivElement>(null)
+  const shakes = useMemo(() => trackShakes(chart.effects), [chart.effects])
   const beforeDrawRef = useRef<(time: number, timestamp: number) => void>(() => {})
   useLayoutEffect(() => {
     beforeDrawRef.current = (time, timestamp) => {
-      if (!playingRef.current || prerollTimeRef.current !== null || getAudio()?.paused !== false) return
+      const active = playingRef.current && prerollTimeRef.current === null && getAudio()?.paused === false
+      const layer = trackRef.current
+      if (layer) {
+        const transform = active && !preferences.reduceMotion ? shakeTransform(shakeAt(shakes, time)) : ''
+        if (layer.style.transform !== transform) layer.style.transform = transform
+      }
+      if (!active) return
       processFrame(time)
       if (timestamp - lastUiUpdateRef.current > 70) {
         updateProgress(time)
@@ -455,7 +468,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         lastUiUpdateRef.current = timestamp
       }
     }
-  }, [getAudio, processFrame, syncBackgroundVideoPlayback, updateProgress])
+  }, [getAudio, processFrame, syncBackgroundVideoPlayback, updateProgress, shakes, preferences.reduceMotion])
 
   useEffect(() => {
     const audio = audioRef.current
@@ -604,6 +617,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     const audio = audioRef.current
     if (!audioUrl || !audio) { showToast(text('请先在编辑器的谱面信息中选择可用音频', 'Select usable audio in the editor’s Chart Info first')); return }
     if (playingRef.current) return
+    setRateReady(false)
     const tryBuffered = audioStatus === 'buffered'
     if (tryBuffered) bufferedAudio.unlock()
     const playbackEpoch = needsPrerollRef.current ? prerollEpochRef.current + 1 : prerollEpochRef.current
@@ -635,6 +649,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         openingTrace?.mark('play-resolved', startedAudio.currentTime * 1000)
         if (startedAudio !== bufferedAudio) playbackClockRef.current.start(audio.currentTime * 1000, performance.now(), audio.playbackRate, { waitForProgress: leavingPreroll })
         prerollTimeRef.current = null
+        setRateReady(true)
         playingRef.current = true; setPlaying(true)
         syncBackgroundVideoPlayback()
       }
@@ -777,6 +792,32 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   }, [pauseOpen, pausePlayback, releaseLane, settingsOpen])
   useMobileBack(true, openPause, false, true)
 
+  const changePlaytestRate = (rate: number) => {
+    if (!canChangeRate || rate === playbackRate) return
+    setPreferences(current => ({ ...current, playtestPlaybackRate: rate }))
+    const audio = audioRef.current
+    if (!audio || !playingRef.current || !rateReady) return
+    // Buffered playback is fixed at 1×. Continue from its audible position on
+    // the pitch-preserving media element, keeping judgments and holds intact.
+    const switching = bufferedAudio.active
+    if (switching) {
+      bufferedAudio.pause()
+      bufferedAudio.active = false
+      audio.currentTime = bufferedAudio.currentTime
+    }
+    audio.playbackRate = rate
+    const mediaTime = audio.currentTime * 1000
+    if (switching) {
+      const epoch = prerollEpochRef.current
+      playbackClockRef.current.start(mediaTime, performance.now(), rate, { waitForProgress: true })
+      void audio.play().catch(() => {
+        if (epoch !== prerollEpochRef.current || !playingRef.current) return
+        openPause()
+        showToast(text('音频无法播放，请重试', 'Audio playback failed. Try again.'))
+      })
+    } else playbackClockRef.current.setRate(mediaTime, performance.now(), rate)
+    syncBackgroundVideoPlayback()
+  }
   const resume = () => {
     setPauseOpen(false)
     if (!completed) void startPlayback()
@@ -865,11 +906,12 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   >
     <div className={`playtest-judge-text ${effect.result.toLowerCase()}`}>
       {effect.result === 'Red' ? text(redZoneCopy.hit.zh, redZoneCopy.hit.en) : effect.result}
-      {effect.timing && <small>{effect.timing}</small>}
+      {effect.timing && <small data-timing={effect.timing}>{timingLabels[effect.timing]}</small>}
     </div>
   </div>)
 
   return <div className="playtest-page page-enter" data-orientation={portrait ? 'portrait' : 'landscape'} style={{
+    '--judgment-duration': `${JUDGMENT_MS}ms`,
     '--playtest-track-inset': `${trackInset}%`,
     '--playtest-effect-width': `${halfWidth * 60}%`,
     '--playtest-judgment-bottom': `${100 - JUDGMENT_LINE_Y * 100}%`,
@@ -878,41 +920,48 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     {formalSession && <audio ref={formalAudioRef} src={audioUrl} preload="auto" />}
     {backgroundUrl && chart.backgroundType === 'image' && <img key={backgroundUrl} className="playtest-background" src={backgroundUrl} alt="" decoding="async" />}
     {backgroundUrl && chart.backgroundType === 'video' && <video key={backgroundUrl} ref={backgroundVideoRef} className="playtest-background" data-active={videoBackgroundActive} src={backgroundUrl} muted loop playsInline preload="metadata" disablePictureInPicture />}
-    {preferences.trackBackgroundBlur && hasCustomBackground && (!hasVideoBackground || videoBackgroundActive) &&
-      <div className="playtest-track-background-dimming" aria-hidden="true" style={{
-        clipPath: `polygon(${trackTopInset}% 0, ${100 - trackTopInset}% 0, ${100 - trackBottomInset}% 100%, ${trackBottomInset}% 100%)`,
-      }} />}
-    <canvas ref={canvasRef} className="playtest-canvas" aria-label={text('WebGL2 谱面试玩画面', 'WebGL2 chart playtest')} />
-    <div className="playtest-vignette" /><div className="playtest-judgment-line" />
+    <div className="playtest-track-layer" ref={trackRef}>
+      {preferences.trackBackgroundBlur && hasCustomBackground && (!hasVideoBackground || videoBackgroundActive) &&
+        <div className="playtest-track-background-dimming" aria-hidden="true" style={{
+          clipPath: `polygon(${trackTopInset}% 0, ${100 - trackTopInset}% 0, ${100 - trackBottomInset}% 100%, ${trackBottomInset}% 100%)`,
+        }} />}
+      <canvas ref={canvasRef} className="playtest-canvas" aria-label={text('WebGL2 谱面试玩画面', 'WebGL2 chart playtest')} />
+      <div className="playtest-vignette" /><div className="playtest-judgment-line" />
+      {LANES.map((lane) => {
+        const effect = feedback.find((item) => item.lane === lane && item.sprite === 'tap')
+        return <ParticleSprite key={lane} playbackId={effect?.id ?? null} hidden={!effect}
+          className={effect && `playtest-hit-effect ${effect.result.toLowerCase()}`}
+          style={{ left: `${laneX(lane)}%` }}
+          defaultSrc={tapSpriteSrc} atlas={particleAppearance?.tap} transformFrames reduceMotion={preferences.reduceMotion}
+        />
+      })}
+      {feedback.map((effect) => effect.sprite === 'red' && <ParticleSprite
+        key={effect.id} className="playtest-hit-effect red" style={{ left: `${laneX(effect.lane)}%` }}
+        defaultSrc={redSprite} reduceMotion={preferences.reduceMotion}
+      />)}
+      {!centeredJudgment && judgments}
+      {LANES.map((lane) => {
+        const state = holdSprites.get(lane)
+        return <ParticleSprite key={lane} playbackId={state ? 1 : null} hidden={!state}
+          className={state && (state === 'finishing' ? 'playtest-hold-effect finishing' : 'playtest-hold-effect')}
+          style={{ left: `${laneX(lane)}%` }}
+          defaultSrc={holdSpriteSrc} atlas={particleAppearance?.hold} loop transformFrames reduceMotion={preferences.reduceMotion}
+          onAnimationEnd={state === 'finishing' ? () => finishHoldSprite(lane) : undefined}
+        />
+      })}
+    </div>
     <header className="playtest-header">
       <Button ref={pauseTriggerRef} variant="outline" size="icon" aria-label={text(playPauseCopy.pause.zh, playPauseCopy.pause.en)} aria-haspopup="dialog" aria-expanded={pauseOpen && !settingsOpen && !exitStep} onClick={openPause}><Pause /></Button>
+      {canChangeRate && playing && rateReady && <Button className="playtest-live-rate" variant="outline"
+        aria-label={text('切换试玩速度', 'Cycle playtest speed') + ' · ' + playbackRate + '×'}
+        onClick={() => changePlaytestRate(PLAYBACK_RATES[(PLAYBACK_RATES.findIndex(rate => rate === playbackRate) + 1) % PLAYBACK_RATES.length])}>
+        {playbackRate}×
+      </Button>}
     </header>
     <aside className="playtest-score"><span>SCORE</span><strong>{score.toString().padStart(8, '0')}</strong><span>ACCURACY</span><strong>{accuracy.toFixed(2)}%</strong></aside>
     <aside className="playtest-performance"><div><Gauge /><span><b>{stats.fps || '—'} FPS · P95 {stats.frameTimeP95.toFixed(1)} MS</b><small>MAX {stats.frameTimeMax.toFixed(1)} MS · {Math.round(stats.renderScale * 100)}% SCALE</small></span></div><div><Sparkles /><span><b>{stats.notes} NOTES</b><small>{stats.longFramePercent.toFixed(1)}% LONG · {stats.clockStalls} CLOCK STALLS</small></span></div></aside>
-    {LANES.map((lane) => {
-      const effect = feedback.find((item) => item.lane === lane && item.sprite === 'tap')
-      return <ParticleSprite key={lane} playbackId={effect?.id ?? null} hidden={!effect}
-        className={effect && `playtest-hit-effect ${effect.result.toLowerCase()}`}
-        style={{ left: `${laneX(lane)}%` }}
-        defaultSrc={tapSpriteSrc} atlas={particleAppearance?.tap} transformFrames reduceMotion={preferences.reduceMotion}
-      />
-    })}
-    {feedback.map((effect) => effect.sprite === 'red' && <ParticleSprite
-      key={effect.id} className="playtest-hit-effect red" style={{ left: `${laneX(effect.lane)}%` }}
-      defaultSrc={redSprite} reduceMotion={preferences.reduceMotion}
-    />)}
-    {!centeredJudgment && judgments}
-    {LANES.map((lane) => {
-      const state = holdSprites.get(lane)
-      return <ParticleSprite key={lane} playbackId={state ? 1 : null} hidden={!state}
-        className={state && (state === 'finishing' ? 'playtest-hold-effect finishing' : 'playtest-hold-effect')}
-        style={{ left: `${laneX(lane)}%` }}
-        defaultSrc={holdSpriteSrc} atlas={particleAppearance?.hold} loop transformFrames reduceMotion={preferences.reduceMotion}
-        onAnimationEnd={state === 'finishing' ? () => finishHoldSprite(lane) : undefined}
-      />
-    })}
     <div className="playtest-hud">
-      <div className="playtest-combo">{combo > 0 && <b>{combo}</b>}</div>
+      <div className="playtest-combo">{combo > 0 && <b data-label={comboLabel}>{combo}</b>}</div>
       {centeredJudgment && judgments}
     </div>
     {!playing && !pauseOpen && !completed && !exitStep && !settingsOpen && (
@@ -954,6 +1003,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         <DialogHeader><DialogTitle>{text(playPauseCopy.pause.zh, playPauseCopy.pause.en)}</DialogTitle><DialogDescription>{chart.title}</DialogDescription></DialogHeader>
         <div className="playtest-pause-actions" data-scroll-region>
           <Button disabled={!canStart} onClick={resume}><Play />{text(playPauseCopy.resume.zh, playPauseCopy.resume.en)}</Button>
+          {canChangeRate && <PlaytestRate value={playbackRate} onChange={changePlaytestRate} />}
           <Button variant="outline" disabled={!canStart || improvising && recordedRef.current.length > 0} onClick={restartFromPause}><RotateCcw />{text(restartCopy.zh, restartCopy.en)}</Button>
           {onSettings && <Button variant="outline" onClick={onSettings}><Settings />{settingsLabel}</Button>}
           {!formalSession && !improvising && <Button variant={autoPlay ? 'secondary' : 'outline'} aria-pressed={autoPlay} onClick={() => setAutoSelected(!autoPlay)}><Bot />{text(autoPlayCopy.zh, autoPlayCopy.en)}</Button>}

@@ -17,7 +17,7 @@ export function CurveEditor({ draft, from, onChange }: { draft: EffectDraft; fro
   const target = Number(draft.multiplier)
   const decreasing = Number.isFinite(target) && target < from
   const y = (p: number) => 140 - (decreasing ? 1 - p : p) * 120
-  const path = Array.from({ length: 81 }, (_, i) => `${i ? 'L' : 'M'} ${20 + i * 3.5} ${y(curveProgress(i / 80, points))}`).join(' ')
+  const path = target === from ? 'M20 80H300' : Array.from({ length: 81 }, (_, i) => `${i ? 'L' : 'M'} ${20 + i * 3.5} ${y(curveProgress(i / 80, points))}`).join(' ')
   const setPoints = (next: BezierPoints) => onChange({ ...draft, curve: 'custom', bezier: next, controlTexts: undefined })
   const move = (clientX: number, clientY: number) => {
     if (drag.current === null || !svg.current) return

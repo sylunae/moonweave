@@ -5,18 +5,25 @@ import { DEFAULT_CHART } from '@/features/chart/types'
 import PlaytestPage from '@/pages/PlaytestPage'
 
 const state = vi.hoisted(() => ({
-  editor: {} as Record<string, unknown>, session: null as Record<string, unknown> | null, playbackRate: 1,
-  reset: vi.fn(), hideNote: vi.fn(), readEncodedAudio: vi.fn(), laneTilt: 0, renderTime: (): number => 0,
+  editor: {} as Record<string, unknown>, session: null as Record<string, unknown> | null, playtestRate: 1,
+  reset: vi.fn(), hideNote: vi.fn(), readEncodedAudio: vi.fn(), laneTilt: 0, renderTime: (): number => 0, beforeDraw: (_time: number, _timestamp: number) => {}, reduceMotion: false,
 }))
 vi.mock('@/features/chart/ChartProvider', () => ({ useChart: () => state.editor }))
 vi.mock('@/features/chart/detectBpm', () => ({ readEncodedAudio: state.readEncodedAudio }))
 vi.mock('@/features/platform/PlatformProvider', () => ({ usePlatform: () => ({ session: state.session }) }))
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (zh: string) => zh }) }))
-vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: {
-  playbackRate: state.playbackRate, timingWindow: 'normal', laneTilt: state.laneTilt, noteScrollSpeed: 7, playKeys: ['d', 'f', 'j', 'k'],
+vi.mock('@/app/preferences', () => ({ usePreferences: () => ({
+  setPreferences: (update: (value: { playbackRate: number; playtestPlaybackRate: number }) => { playbackRate: number; playtestPlaybackRate: number }) => {
+    const next = update({ playbackRate: 0.5, playtestPlaybackRate: state.playtestRate })
+    expect(next.playbackRate).toBe(0.5)
+    state.playtestRate = next.playtestPlaybackRate
+  },
+  preferences: {
+  reduceMotion: state.reduceMotion, autoTrackMode: false, trackMode: state.laneTilt > 0 ? 'tilted' : 'vertical',
+  playbackRate: 0.5, playtestPlaybackRate: state.playtestRate, timingWindow: 'normal', laneTilt: state.laneTilt, noteScrollSpeed: 7, playKeys: ['d', 'f', 'j', 'k'],
 } }) }))
 vi.mock('@/features/playtest/PlaytestRenderer', () => ({ PlaytestRenderer: class {
-  constructor(options: { getTime(): number }) { state.renderTime = options.getTime }
+  constructor(options: { getTime(): number; beforeDraw(time: number, timestamp: number): void }) { state.renderTime = options.getTime; state.beforeDraw = options.beforeDraw }
   reset = state.reset
   hideNote = state.hideNote
   destroy() {} setHoldActive() {} setHoldStarted() {} setLanePressed() {}
@@ -30,7 +37,8 @@ beforeEach(() => {
   vi.stubGlobal('sylunae', {})
   frames = new Map()
   state.session = null
-  state.playbackRate = 1
+  state.reduceMotion = false
+  state.playtestRate = 1
   state.laneTilt = 0
   state.reset.mockClear(); state.hideNote.mockClear()
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId })
@@ -48,11 +56,13 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 it.each([
-  ['editor', 0.75],
-  ['manage', 1],
-  ['direct', 1],
-] as const)('uses the correct playback rate for %s entry', async (entry, expected) => {
-  state.playbackRate = 0.75
+  ['editor', 1, 1],
+  ['editor', 0.75, 0.75],
+  ['manage', 0.75, 1],
+  ['direct', 0.75, 1],
+] as const)('uses the correct playback rate for %s entry with playtest rate %s', async (entry, rate, expected) => {
+  state.playtestRate = rate
+  audio.playbackRate = 0.5
   if (entry === 'manage') state.session = { chart: state.editor.chart, audioUrl: 'blob:formal-audio', returnRoute: 'manage' }
   render(<PlaytestPage fromEditor={entry === 'editor'} />)
   const player = entry === 'manage' ? document.querySelector('audio')! : audio
@@ -62,6 +72,56 @@ it.each([
   })
   expect(player.play).toHaveBeenCalledOnce()
   expect(player.playbackRate).toBe(expected)
+  expect(Boolean(screen.queryByRole('button', { name: /切换试玩速度/ }))).toBe(entry === 'editor')
+})
+
+it.each([true, false])('moves the track and judgment line together, respecting reduced motion %s', async reduced => {
+  state.reduceMotion = reduced
+  state.editor.chart = { ...DEFAULT_CHART, duration: 60000, effects: [
+    { id: 'kick', type: 'trackShake', time: 25000, preset: 'kick', strength: 50 },
+  ] }
+  Object.defineProperty(audio, 'paused', { value: false })
+  render(<PlaytestPage fromEditor />)
+  const layer = document.querySelector<HTMLElement>('.playtest-track-layer')!
+  expect(layer.querySelector('canvas')).toBeTruthy()
+  expect(layer.querySelector('.playtest-judgment-line')).toBeTruthy()
+  expect(layer.querySelector('.playtest-score')).toBeNull()
+  fireEvent.keyDown(window, { code: 'Space' })
+  await act(async () => {
+    const pending = [...frames.values()]; frames.clear(); pending.forEach(callback => callback(1100))
+  })
+  act(() => state.beforeDraw(25000, 1100))
+  if (reduced) expect(layer.style.transform).toBe('')
+  else expect(layer.style.transform).toContain('translate3d')
+  act(() => state.beforeDraw(25200, 1300))
+  expect(layer.style.transform).toBe('')
+})
+
+it('cycles speed live and resumes from the paused position with a chosen rate', async () => {
+  const view = render(<PlaytestPage fromEditor />)
+  fireEvent.keyDown(window, { code: 'Space' })
+  await act(async () => {
+    const pending = [...frames.values()]; frames.clear(); pending.forEach(callback => callback(1100))
+  })
+  audio.currentTime = 26.2
+  const resets = state.reset.mock.calls.length
+  for (const rate of [0.5, 0.75, 1]) {
+    fireEvent.click(screen.getByRole('button', { name: /切换试玩速度/ }))
+    view.rerender(<PlaytestPage fromEditor />)
+    expect(state.playtestRate).toBe(rate)
+    expect(audio.playbackRate).toBe(rate)
+    expect(audio.currentTime).toBe(26.2)
+    expect(audio.play).toHaveBeenCalledOnce()
+    expect(state.reset).toHaveBeenCalledTimes(resets)
+  }
+  fireEvent.click(screen.getByRole('button', { name: '暂停' }))
+  const rates = within(screen.getByRole('group', { name: '试玩播放速度' }))
+  fireEvent.click(rates.getByRole('button', { name: '0.75×' }))
+  view.rerender(<PlaytestPage fromEditor />)
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: /继续/ })) })
+  expect(audio.playbackRate).toBe(0.75)
+  expect(audio.currentTime).toBe(26.2)
+  expect(state.reset).toHaveBeenCalledTimes(resets)
 })
 
 it('keeps the opening frame at the preroll target until audio startup finishes', async () => {
@@ -87,7 +147,7 @@ it('keeps the opening frame at the preroll target until audio startup finishes',
   expect(state.renderTime()).toBeCloseTo(25016)
 })
 
-it('waits for mobile audio decoding before starting and follows its output clock', async () => {
+it.each([true, false])('follows the mobile output clock and preserves its position on live speed change: %s', async changeRate => {
   vi.stubGlobal('sylunae', undefined)
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: query.includes('(pointer: coarse)'), addEventListener() {}, removeEventListener() {},
@@ -110,7 +170,7 @@ it('waits for mobile audio decoding before starting and follows its output clock
     close = async () => {}
   })
   state.readEncodedAudio.mockResolvedValueOnce(new ArrayBuffer(1))
-  render(<PlaytestPage />)
+  render(<PlaytestPage fromEditor />)
   await waitFor(() => expect(decode).toHaveBeenCalledOnce())
   expect(screen.getByRole('status').textContent).toContain('正在准备游玩音频')
   fireEvent.keyDown(window, { code: 'Space' })
@@ -135,6 +195,12 @@ it('waits for mobile audio decoding before starting and follows its output clock
   expect(start).toHaveBeenCalledOnce()
   expect(state.renderTime()).toBeCloseTo(25200)
   expect(audio.currentTime).toBe(25)
+  if (changeRate) {
+    fireEvent.click(screen.getByRole('button', { name: /切换试玩速度/ }))
+    expect(audio.currentTime).toBeCloseTo(25.2)
+    expect(audio.playbackRate).toBe(0.5)
+    expect(audio.play).toHaveBeenCalledOnce()
+  }
   fireEvent.click(screen.getByRole('button', { name: '暂停' }))
   expect(stop).toHaveBeenCalledOnce()
   contextTime = output = 11

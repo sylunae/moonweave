@@ -1,3 +1,4 @@
+import { shakeAt, trackShakes } from './effects/trackShake'
 import { useEffect, useRef, type RefObject } from 'react'
 import { useI18n } from '@/app/i18n'
 import { groupNoteMotion, MotionGeometry } from '@/features/playtest/noteMotion'
@@ -79,6 +80,7 @@ export function LibraryPreview({ id, chart, fraction, playhead, elapsed, onClose
     const start = Math.max(0, timeAtBeat(chart, Math.floor(beatAtTime(chart, chart.duration * fraction) / 4) * 4))
     const enabled = chart.notes.filter(note => !note.disabled)
     const gameplayNotes = enabled.filter(note => !note.visualOnly && (note.endTime ?? note.time) >= start)
+    const shakes = trackShakes(chart.effects)
     const geometry = createSpeedGeometry(gameplayNotes, chart.effects)
     const beatPositions = createSpeedBeatPositions(chart, geometry.map)
     const hits = gameplayNotes.map(note => {
@@ -142,6 +144,8 @@ export function LibraryPreview({ id, chart, fraction, playhead, elapsed, onClose
         const from = position - (width - line + GLOW_PADDING) / pixelsPerPosition
         const to = position + (line + GLOW_PADDING) / pixelsPerPosition
         ctx.clearRect(0, 0, width, width)
+        const shake = document.documentElement.dataset.reduceMotion === 'true' ? undefined : shakeAt(shakes, now)
+        if (shake) { ctx.save(); ctx.translate(shake.x * width / 640, shake.y * width / 640) }
         ctx.fillStyle = white
         ctx.globalAlpha = .14
         for (let i = 1; i < 4; i++) ctx.fillRect(i * lane, 0, 1, width)
@@ -159,14 +163,14 @@ export function LibraryPreview({ id, chart, fraction, playhead, elapsed, onClose
         ctx.drawImage(sprites.line, 0, line - GLOW_PADDING, width, sprites.lineHeight)
         if (visualMotion.length) {
           visualNotes.length = 0
-          for (const batch of visualMotion) batch.append(visualNotes, now, beat, PREVIEW_HORIZON, position, from, to)
+          for (const batch of visualMotion) batch.append(visualNotes, now, beat, PREVIEW_HORIZON, position, from, to, 0, line / width)
           for (const note of visualNotes) {
             const yAt = (value: number) => y(value + (note.shift ?? 0))
             const headY = yAt(note.head ?? note.time)
             const x = note.lane * lane
             const opacity = note.opacity ?? 1
             if (note.kind === 'hold') {
-              const top = Math.min(yAt(note.endTime ?? note.time), headY - 7)
+              const top = Math.min(yAt((note.endTime ?? note.time) + (note.tailExtension ?? 0)), headY - 7)
               const bottom = yAt(note.time)
               ctx.fillStyle = note.red ? red : white
               ctx.globalAlpha = opacity * .45
@@ -212,6 +216,7 @@ export function LibraryPreview({ id, chart, fraction, playhead, elapsed, onClose
           }
           ctx.globalAlpha = 1
         }
+        if (shake) ctx.restore()
       }
       frame = requestAnimationFrame(draw)
     }

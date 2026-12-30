@@ -52,7 +52,9 @@ export const youtubeImportCopy = {
 } as const
 
 export const playSettingsCopy = {
-  trackMode: { zh: '横屏轨道', en: 'Landscape track' },
+  autoTrackMode: { zh: '自动切换轨道', en: 'Automatic track layout' },
+  autoTrackHint: { zh: '手机横屏时使用倾斜轨道，其他情况使用垂直轨道。', en: 'Use a tilted track on phones in landscape and a vertical track otherwise.' },
+  trackMode: { zh: '轨道模式', en: 'Track layout' },
   tiltedTrack: { zh: '倾斜轨道', en: 'Tilted track' },
   verticalTrack: { zh: '垂直 4K 轨道', en: 'Vertical 4K track' },
   trackBackgroundDimming: { zh: '轨道背景压暗', en: 'Dim track background' },
@@ -103,10 +105,60 @@ export const improvisationCopy = {
   failed: { zh: '保存失败，演奏结果仍保留，请重试', en: 'Save failed. Your recording is retained; retry saving.' },
 } as const
 
+export const playtestRateLabel = { zh: '试玩播放速度', en: 'Playtest speed' }
+export const editorLaneKeys = ['D', 'F', 'J', 'K'] as const
+export const editorShortcutCopy = {
+  title: ['键盘制谱', 'Keyboard editing'],
+  instructions: ['在判定线落音。长按音符分两次输入，移动到终点后再按同一轨。', 'Place notes at the judgment line. For a HOLD, move to the end and press the same lane again.'],
+  commands: [
+    [editorLaneKeys.join(' '), '落音 / 选中已有音符', 'Place / select a note'],
+    ['1 / 2', '单键 / 长按', 'NOTE / HOLD'],
+    ['R', '切换红区', 'Toggle red zones'],
+    ['X', '特效面板', 'Effects panel'],
+    ['Shift+X', '当前格设置变速', 'Set speed here'],
+    ['E', '切换删除工具', 'Toggle eraser'],
+    ['A · Enter', '区域 · 标记起止点', 'Region · mark endpoints'],
+    ['Esc', '取消操作 / 清空选择', 'Cancel / deselect'],
+    ['↑ / ↓', '前进 / 后退一格', 'Next / previous grid line'],
+    ['→ / ←', '前进 / 后退一拍', 'Next / previous beat'],
+    ['Space / Q', '播放 / 暂停', 'Play / pause'],
+    ['[ / ]', '调节分拍', 'Snap precision'],
+    ['− / +', '缩放时间轴', 'Zoom timeline'],
+    [', / .', '减速 / 加速', 'Slower / faster'],
+    ['P', '谱面试玩', 'Playtest'],
+    ['B', '设置当前拍 BPM', 'Set BPM here'],
+    ['T', 'BPM 变化', 'BPM changes'],
+    ['S', '谱面设置', 'Chart settings'],
+    ['Shift+↑ ↓', '选中音符移动一格', 'Nudge notes by one grid line'],
+    ['Shift+← →', '选中音符移动一轨', 'Move notes one lane'],
+    ['M', '镜像选中音符', 'Mirror selection'],
+    ['Del', '删除选中音符', 'Delete selected notes'],
+    ['Ctrl+A', '全选当前模式音符', 'Select all in mode'],
+    ['Ctrl+C / V', '复制 / 粘贴', 'Copy / paste'],
+    ['Ctrl+Z / Y', '撤回 / 重做', 'Undo / redo'],
+    ['Ctrl+S', '保存', 'Save'],
+  ],
+} as const
+
 export const editorTraceCopy = { zh: '下载播放同步诊断', en: 'Download playback sync data' } as const
 
+export const shakeCopy = {
+  title: ['轨道震动', 'Track shake'],
+  add: ['添加震动', 'Add shake'],
+  hint: ['点击节拍线或按 Enter 放置一次震动', 'Click a beat line or press Enter to place a shake'],
+  presets: {
+    kick: ['重击', 'Kick'],
+    bounce: ['回弹', 'Bounce'],
+    sway: ['横摆', 'Sway'],
+    rattle: ['碎震', 'Rattle'],
+  },
+} as const
 export const editorEffects = {
   title: { zh: '特效', en: 'Effects' },
+  catalog: { zh: '全部特效', en: 'All effects' },
+  search: { zh: '搜索特效', en: 'Search effects' },
+  noMatches: { zh: '没有匹配的特效', en: 'No matching effects' },
+  draw: { zh: '点击瞬变，拖动渐变', en: 'Click for instant, drag for gradual' },
   scrollSpeed: { zh: '变速', en: 'Scroll speed' },
   curves: {
     linear: { zh: '线性', en: 'Linear' },
@@ -193,6 +245,9 @@ export function isRouteId(value: string): value is RouteId {
   return Object.hasOwn(primaryNavigation, value) || value === 'editor' || value === 'playtest'
 }
 
+export const comboLabel = 'COMBO'
+export const timingLabels = { Early: 'FAST', Late: 'SLOW' } as const
+
 export const playPauseCopy = {
   pause: { zh: '暂停', en: 'Pause' },
   resume: { zh: '继续', en: 'Resume' },
@@ -226,6 +281,10 @@ export const notePropertiesCopy = {
   effects: ['特效', 'Effects'], preset: ['替换为特效预设', 'Replace with preset'], reset: ['重置特效', 'Reset effects'],
   resetDescription: ['将所选音符的基础滚动倍率恢复为 1×，并清除所有特效关键帧。', 'Restore the base scroll speed to 1× and clear all effect keyframes on the selected notes.'],
   cancel: ['取消', 'Cancel'],
+  dive: ['双段俯冲', 'Double dive'], easeOut: ['缓出', 'Ease out'],
+  scrollSource: ['全局变速', 'Global speed'], follow: ['跟随', 'Follow'], independent: ['忽略', 'Ignore'],
+  screenY: ['距屏幕顶部 (%)', 'From screen top (%)'],
+  screenHelp: ['按音符头定位。末帧后按倍率比例走完到判定线的距离，向上位移另行叠加。', 'Positions the head. After the last key, speed ratios divide the remaining distance to judgment. Upward offset is added separately.'],
   slow: ['慢落', 'Slow approach'], brake: ['平滑减速', 'Smooth deceleration'],
   stop: ['半途停顿', 'Hold position'], reverse: ['倒退', 'Reverse'], reveal: ['中途显现', 'Reveal'],
   glitch: ['阶跃抖动', 'Step jitter'], rebound: ['命中回弹', 'Hit rebound'],

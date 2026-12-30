@@ -3,7 +3,10 @@ import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-li
 import { useState } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { EffectsModule, useEffectsEditor } from '@/features/chart/effects/EffectsModule'
+import { EffectMarkers } from '@/features/chart/effects/EffectMarkers'
 import { normalizeChart, type Chart, type ToolMode } from '@/features/chart/types'
+
+import { speedEvents } from '@/features/chart/effects/scrollSpeed'
 
 let chart: Chart
 const commitEdit = vi.fn((edit: (chart: Chart) => Chart) => { chart = edit(chart) })
@@ -19,6 +22,22 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+it('places an instant speed change directly above the ramp ending at the same time', () => {
+  const { effects } = normalizeChart({ duration: 30000, effects: [
+    { id: 'ramp', type: 'scrollSpeed', time: 28714, endTime: 28850, multiplier: 8, transition: 'linear' },
+    { id: 'instant', type: 'scrollSpeed', time: 28850, multiplier: 0.25, transition: 'instant' },
+  ] })
+  const onEdit = vi.fn()
+  const yAt = (time: number) => 29000 - time
+  render(<EffectMarkers effects={effects} from={28500} to={29000} height={500} yAt={yAt} onEdit={onEdit} />)
+  const ramp = screen.getByRole('button', { name: /×1 → ×8/ })
+  const instant = screen.getByRole('button', { name: /×0\.25/ })
+  expect(parseFloat(ramp.style.top)).toBe(yAt(28850))
+  expect(parseFloat(instant.style.top) + parseFloat(instant.style.height)).toBe(yAt(28850))
+  fireEvent.click(instant)
+  expect(onEdit).toHaveBeenCalledWith(effects[1])
+})
+
 function setup() {
   return renderHook(() => {
     const [tool, setTool] = useState<ToolMode>('note')
@@ -26,9 +45,32 @@ function setup() {
   })
 }
 
+it('extends an existing jump into a single ramp without changing the original before save', () => {
+  const { result } = setup()
+  act(() => result.current.draw(7000, 8000))
+  expect(result.current.draft).toMatchObject({ id: 'instant', startMultiplier: '0', multiplier: '1' })
+  expect(speedEvents(chart.effects)[1].transition).toBe('instant')
+  act(() => result.current.save())
+  expect(chart.effects).toHaveLength(2)
+  expect(speedEvents(chart.effects)[1]).toMatchObject({ startMultiplier: 0, endTime: 8000, transition: 'linear' })
+})
+
+it('chains ramps at the exact endpoint, reusing the curve and respecting the next event', () => {
+  const { result } = setup()
+  act(() => result.current.edit(speedEvents(chart.effects)[0]))
+  act(() => result.current.setDraft({ ...result.current.draft!, curve: 'easeOut', startMultiplier: '3' }))
+  act(() => result.current.save(true))
+  expect(result.current.draft).toMatchObject({ time: 5000, endTime: 7000, curve: 'easeOut', multiplier: '1' })
+  expect(result.current.draft?.startMultiplier).toBeUndefined()
+  expect(chart.effects).toHaveLength(2)
+  act(() => result.current.save(true))
+  expect(result.current.draft?.id).toBe('instant')
+  expect(chart.effects).toHaveLength(3)
+})
+
 it('moves a ramp start without replacing the effect or changing its other settings, only on save', () => {
   const { result } = setup()
-  const original = chart.effects[0]
+  const original = speedEvents(chart.effects)[0]
   act(() => result.current.edit(original))
   act(() => result.current.pickStart())
   act(() => result.current.onLine(3000))
@@ -42,7 +84,7 @@ it('moves a ramp start without replacing the effect or changing its other settin
 
 it('keeps picking when a ramp start is at or beyond its end', () => {
   const { result } = setup()
-  act(() => result.current.edit(chart.effects[0]))
+  act(() => result.current.edit(speedEvents(chart.effects)[0]))
   act(() => result.current.pickStart())
   for (const time of [5000, 6000]) {
     act(() => result.current.onLine(time))
@@ -57,18 +99,18 @@ it('keeps picking when a ramp start is at or beyond its end', () => {
 
 it('can move an instant stop and cancel without changing the chart', () => {
   const { result } = setup()
-  act(() => result.current.edit(chart.effects[1]))
+  act(() => result.current.edit(speedEvents(chart.effects)[1]))
   act(() => result.current.pickStart())
   act(() => result.current.onLine(0))
   expect(result.current.draft).toMatchObject({ id: 'instant', time: 0, multiplier: '0', transition: 'instant' })
   act(() => result.current.cancel())
   expect(commitEdit).not.toHaveBeenCalled()
-  expect(chart.effects[1].time).toBe(7000)
+  expect(speedEvents(chart.effects)[1].time).toBe(7000)
 })
 
 it('rejects a moved start that overlaps another effect without dropping either effect', () => {
   const { result } = setup()
-  act(() => result.current.edit(chart.effects[1]))
+  act(() => result.current.edit(speedEvents(chart.effects)[1]))
   act(() => result.current.pickStart())
   act(() => result.current.onLine(3000))
   act(() => result.current.save())
@@ -79,7 +121,7 @@ it('rejects a moved start that overlaps another effect without dropping either e
 
 it('returns to the unchanged draft on Escape while picking, and can still add a new effect', () => {
   const { result } = setup()
-  act(() => result.current.edit(chart.effects[0]))
+  act(() => result.current.edit(speedEvents(chart.effects)[0]))
   act(() => result.current.pickStart())
   act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))
   expect(result.current.draft).toMatchObject({ id: 'ramp', time: 2000 })
@@ -92,11 +134,11 @@ it('returns to the unchanged draft on Escape while picking, and can still add a 
 
 it('saves custom curves and deletes from the active dialog as one edit', () => {
   const { result } = setup()
-  act(() => result.current.edit(chart.effects[0]))
+  act(() => result.current.edit(speedEvents(chart.effects)[0]))
   act(() => result.current.setDraft({ ...result.current.draft!, curve: 'custom', bezier: [0.2, 0.1, 0.8, 0.9] }))
   act(() => result.current.save())
-  expect(chart.effects[0]).toMatchObject({ curve: 'custom', bezier: [0.2, 0.1, 0.8, 0.9] })
-  act(() => result.current.edit(chart.effects[0]))
+  expect(speedEvents(chart.effects)[0]).toMatchObject({ curve: 'custom', bezier: [0.2, 0.1, 0.8, 0.9] })
+  act(() => result.current.edit(speedEvents(chart.effects)[0]))
   act(() => result.current.remove('ramp'))
   expect(chart.effects.map((e) => e.id)).toEqual(['instant'])
   expect(result.current.draft).toBeNull()
@@ -105,7 +147,7 @@ it('saves custom curves and deletes from the active dialog as one edit', () => {
 
 it('does not save invalid custom coordinates or invalid exact times', () => {
   const { result } = setup()
-  act(() => result.current.edit(chart.effects[0]))
+  act(() => result.current.edit(speedEvents(chart.effects)[0]))
   act(() => result.current.setDraft({ ...result.current.draft!, curve: 'custom', bezier: [0, -1, 1, 1] }))
   act(() => result.current.save())
   expect(result.current.error).toContain('control coordinates')
@@ -117,10 +159,10 @@ it('does not save invalid custom coordinates or invalid exact times', () => {
 
 it('protects unsaved settings on navigation and close, and can discard explicitly', () => {
   const { result } = setup()
-  act(() => result.current.edit(chart.effects[0]))
+  act(() => result.current.edit(speedEvents(chart.effects)[0]))
   expect(result.current.dirty).toBe(false)
   act(() => result.current.setDraft({ ...result.current.draft!, multiplier: '3' }))
-  act(() => result.current.navigate(chart.effects[1]))
+  act(() => result.current.navigate(speedEvents(chart.effects)[1]))
   expect(result.current.pending?.event?.id).toBe('instant')
   expect(result.current.draft?.id).toBe('ramp')
   act(() => result.current.dismissPending())
@@ -134,7 +176,7 @@ it('protects unsaved settings on navigation and close, and can discard explicitl
 
 it('treats equivalent numbers and a restored linear curve as unchanged', () => {
   const { result } = setup()
-  act(() => result.current.edit(chart.effects[0]))
+  act(() => result.current.edit(speedEvents(chart.effects)[0]))
   act(() => result.current.setDraft({ ...result.current.draft!, multiplier: '2.0', startText: '2000', curve: 'linear', bezier: [0.42, 0, 0.58, 1] }))
   expect(result.current.dirty).toBe(false)
   act(() => result.current.save())
@@ -152,9 +194,24 @@ function renderEditor() {
     return <EffectsModule editor={editor} />
   }
   render(<Harness />)
-  act(() => editor.edit(chart.effects[0]))
+  act(() => editor.edit(speedEvents(chart.effects)[0]))
   return { get editor() { return editor } }
 }
+
+it('sets a beat length across a BPM change and nudges the end by one subdivision', () => {
+  chart = normalizeChart({ ...chart, bpm: 120, offset: 0, bpmChanges: [{ time: 2500, bpm: 60 }] })
+  const session = renderEditor()
+  fireEvent.click(screen.getByRole('button', { name: '2' }))
+  expect(session.editor.draft?.endTime).toBeCloseTo(3500)
+  fireEvent.click(screen.getByRole('button', { name: 'End forward one grid step' }))
+  expect(session.editor.draft?.endTime).toBeCloseTo(3750)
+  fireEvent.change(screen.getByRole('textbox', { name: 'Start multiplier' }), { target: { value: '11' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(commitEdit).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Inherit' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(speedEvents(chart.effects)[0].startMultiplier).toBeUndefined()
+})
 
 it('edits exact positions through the dialog, previews a custom curve and saves via keyboard', () => {
   const session = renderEditor()
@@ -168,7 +225,7 @@ it('edits exact positions through the dialog, previews a custom curve and saves 
   expect(screen.getByLabelText('Speed curve preview')).toBeTruthy()
   expect(commitEdit).not.toHaveBeenCalled()
   fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Enter', ctrlKey: true })
-  expect(chart.effects[0]).toMatchObject({ time: 1500, endTime: 4500, curve: 'custom', bezier: [0.25, 0, 0.58, 1] })
+  expect(speedEvents(chart.effects)[0]).toMatchObject({ time: 1500, endTime: 4500, curve: 'custom', bezier: [0.25, 0, 0.58, 1] })
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 

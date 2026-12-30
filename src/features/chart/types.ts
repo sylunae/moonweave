@@ -4,7 +4,7 @@ import { currentText } from '../../app/currentText'
 import { normalizeNoteAnimation, type NoteAnimation } from './effects/noteAnimation'
 
 export type NoteKind = 'note' | 'hold'
-export type ToolMode = NoteKind | 'delete' | 'region' | 'tempo' | 'effect'
+export type ToolMode = NoteKind | 'delete' | 'region' | 'tempo' | 'effect' | 'shake'
 
 export interface ChartNote {
   id: string
