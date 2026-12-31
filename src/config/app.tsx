@@ -368,6 +368,7 @@ export const notePropertiesCopy = {
   invalidNumber: ['请输入范围内的数字。', 'Enter a number within the allowed range.'],
 } as const
 export const communityCopy = {
+  phoneVideoHint: { zh: '背景视频可能导致手机游玩卡顿。建议关闭「背景视频」后再下载。', en: 'Background video may cause stuttering on phones. For smoother play, turn off Video before downloading.' },
   noticeTitle: { zh: '社区谱面上传', en: 'Community chart uploads' },
   noticeBody: { zh: '社区暂不支持用户上传自定义谱面。你可以下载或直接游玩现有谱面。', en: 'Custom chart uploads are not available yet. You can download existing charts or play them directly.' },
   dismissNotice: { zh: '知道了', en: 'Got it' },

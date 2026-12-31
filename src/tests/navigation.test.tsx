@@ -101,6 +101,26 @@ describe('application navigation', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it.each([true, false])('explains video stutter only for a selected phone download (phone=%s)', async phone => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: phone && query.includes('pointer: coarse'), addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    }))
+    window.history.replaceState(null, '', '/?page=community')
+    renderApp()
+    const community = within(await screen.findByRole('region', { name: '社区' }))
+    fireEvent.click(community.getByText('Cybernetic Vampire'))
+    const toggle = community.getByRole('button', { name: /背景视频/ })
+    const hint = () => community.queryByText(/手机游玩卡顿/)
+    expect(hint()).toBeNull()
+    fireEvent.click(toggle)
+    expect(Boolean(hint())).toBe(phone)
+    const download = community.getByRole('button', { name: /下载 ·/ })
+    expect(download.getAttribute('aria-describedby')).toBe(hint()?.id ?? null)
+    expect(download.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(toggle)
+    expect(hint()).toBeNull()
+  })
+
   it('navigates, searches and switches expanded community covers', async () => {
     window.history.replaceState(null, '', '/?page=community')
     renderApp()

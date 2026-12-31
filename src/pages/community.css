@@ -143,4 +143,15 @@
 
 }
 .community-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
+.community-video-hint {
+  flex: 0 0 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 6px;
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.community-video-hint svg { flex: none; margin-top: 2px; color: var(--accent-deep); }
 .community-actions .game-button[aria-pressed=true] { --edge: var(--brand); --fill: var(--accent-soft); color: var(--accent-deep); }

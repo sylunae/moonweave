@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import { Download, Play, Video } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { Download, Play, TriangleAlert, Video } from 'lucide-react'
 import { useI18n } from '@/app/i18n'
 import { navigate } from '@/app/navigation'
 import { GameButton } from '@/components/ui/game-controls'
 import { communityCopy as copy } from '@/config/app'
+import { usePhoneViewport } from '../playtest/usePlaytestViewport'
 import { useChart } from '../chart/ChartProvider'
 import { normalizeManagedChart } from '../chart/types'
 import { usePlatform } from '../platform/PlatformProvider'
@@ -18,6 +19,9 @@ export function ReleaseActions({ id, downloaded }: { id: string; downloaded: boo
   const platform = usePlatform()
   const { language, text } = useI18n()
   const [video, setVideo] = useState(false)
+  const phone = usePhoneViewport()
+  const hintId = useId()
+  const showHint = phone && video && !downloaded
   const [busy, setBusy] = useState(false)
   const pending = useRef<AbortController | null>(null)
   useEffect(() => () => pending.current?.abort(), [])
@@ -56,11 +60,14 @@ export function ReleaseActions({ id, downloaded }: { id: string; downloaded: boo
     {release.videoBytes > 0 && <GameButton disabled={busy} aria-pressed={video} onClick={() => setVideo(!video)}>
       <Video />{text('背景视频', 'Video')} +{size(release.videoBytes)}
     </GameButton>}
-    <GameButton disabled={busy || downloaded || !api.libraryReady} onClick={() => void run(false)}>
+    <GameButton aria-describedby={showHint ? hintId : undefined} disabled={busy || downloaded || !api.libraryReady} onClick={() => void run(false)}>
       <Download />{downloaded ? copy.saved[language] : copy.download[language] + ' · ' + size(release.bytes + (video ? release.videoBytes : 0))}
     </GameButton>
     <GameButton className="primary" disabled={busy} onClick={() => void run(true)}>
       <Play />{busy ? text('加载中…', 'Loading…') : text('游玩', 'Play')}
     </GameButton>
+    {showHint && <div className="community-video-hint" id={hintId} role="status">
+      <TriangleAlert size={15} aria-hidden />{copy.phoneVideoHint[language]}
+    </div>}
   </div>
 }
