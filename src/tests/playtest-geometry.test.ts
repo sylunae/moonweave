@@ -46,7 +46,19 @@ describe('playtest perspective compensation', () => {
     expect(tall.horizon / short.horizon).toBeCloseTo(1.5)
   })
 
-  it('limits the landscape track by viewport height and keeps touch lanes inside the stage', () => {
+  it.each([[640, 360], [844, 390], [932, 390], [1024, 360]])('fits landscape phones at %i by %i without changing scroll timing', (width, height) => {
+    for (const tilt of [0, 22, 45]) {
+      const layout = tilt ? 'tilted' : 'compact'
+      const phone = getPlaytestViewportGeometry(layout, tilt, 7, width, height, true)
+      const desktop = getPlaytestViewportGeometry(layout, tilt, 7, width, height)
+      expect(phone.horizon).toBe(desktop.horizon)
+      expect(phone.halfWidth).toBeGreaterThan(.86)
+      expect(getPlaytestLanePositionPercent(0, tilt, 1, phone.halfWidth)).toBeCloseTo(1)
+      expect(getPlaytestLanePositionPercent(4, tilt, 1, phone.halfWidth)).toBeCloseTo(99)
+    }
+  })
+
+  it('limits the desktop landscape track by viewport height and keeps touch lanes inside the stage', () => {
     const width = 932
     const height = 390
     const { halfWidth } = getPlaytestViewportGeometry('tilted', 45, 7, width, height)

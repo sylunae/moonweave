@@ -4,10 +4,11 @@ import { PlaytestRenderer, type PlaytestStats } from '@/features/playtest/Playte
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
-it.each([500, 1200])('presents a complete frame when adapting resolution or resizing at viewport width %s', (windowWidth) => {
+it.each([500, 932, 1200])('presents a complete frame when adapting resolution or resizing at viewport width %s', (windowWidth) => {
+  const phone = windowWidth === 932
   vi.spyOn(performance, 'now').mockReturnValue(0)
   vi.stubGlobal('innerWidth', windowWidth)
-  vi.stubGlobal('devicePixelRatio', windowWidth <= 760 ? 2 : 1.25)
+  vi.stubGlobal('devicePixelRatio', phone ? 3 : windowWidth <= 760 ? 2 : 1.25)
   let frame: FrameRequestCallback = () => {}
   let notifyResize = () => {}
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1 })
@@ -24,7 +25,7 @@ it.each([500, 1200])('presents a complete frame when adapting resolution or resi
   Object.defineProperties(canvas, {
     width: { get: () => width, set: (value: number) => { width = value; hasFrame = false } },
     height: { get: () => height, set: (value: number) => { height = value; hasFrame = false } },
-    clientWidth: { get: () => clientWidth }, clientHeight: { get: () => 800 },
+    clientWidth: { get: () => clientWidth }, clientHeight: { get: () => phone ? 390 : 800 },
   })
   const methods = new Map<PropertyKey, ReturnType<typeof vi.fn>>()
   methods.set('clear', vi.fn(() => { hasFrame = false }))
@@ -38,14 +39,14 @@ it.each([500, 1200])('presents a complete frame when adapting resolution or resi
   const stats: PlaytestStats[] = []
   const renderer = new PlaytestRenderer({
     canvas, notes: [], bpm: 120, bpmChanges: [], effects: [], offset: 0, duration: 5000,
-    laneTilt: 45, scrollSpeed: 7, autoplay: false, transparentBackground: true, initialRenderScale: 0.9,
+    laneTilt: 45, scrollSpeed: 7, autoplay: false, transparentBackground: true, phone, mobileWeb: phone, initialRenderScale: phone ? 1 : 0.9,
     getTime: () => 1000, getPlaying: () => true, onStats: (value) => stats.push(value),
   })
   try {
     frame(16)
     expect(hasFrame).toBe(true)
     const initialWidth = width
-    expect(initialWidth).toBe(Math.round(windowWidth * (windowWidth <= 760 ? 1.5 : 1.25) * 0.9))
+    expect(initialWidth).toBe(phone ? windowWidth : Math.round(windowWidth * (windowWidth <= 760 ? 1.5 : 1.25) * 0.9))
     // A steady 30 FPS has no relative long frames but exceeds the 60 FPS budget.
     for (let i = 1; i <= 60; i++) frame(16 + i * 1000 / 30)
     expect(hasFrame).toBe(true)

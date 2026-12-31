@@ -23,5 +23,5 @@ export function usePlaytestViewport({ autoTrackMode, trackMode }: Pick<Preferenc
   const mobileWeb = useSyncExternalStore(subscribeMobile, () => !window.sylunae && !!window.matchMedia?.(MOBILE_WEB).matches)
   const phone = useSyncExternalStore(subscribePhone, () => !window.sylunae && !!window.matchMedia?.(PHONE).matches)
   const trackLayout = resolvePlaytestTrackLayout(portrait, phone, autoTrackMode ? 'auto' : trackMode)
-  return { portrait, mobileWeb, trackLayout }
+  return { portrait, mobileWeb, phone, trackLayout }
 }

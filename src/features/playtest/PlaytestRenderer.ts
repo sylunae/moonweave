@@ -56,6 +56,7 @@ interface PlaytestRendererOptions {
   getPlaying(): boolean
   autoplay: boolean
   transparentBackground?: boolean
+  phone?: boolean
   mobileWeb?: boolean
   beforeDraw?(chartTime: number, timestamp: number): void
   initialRenderScale?: number
@@ -454,10 +455,11 @@ export class PlaytestRenderer {
     this.lastWindowWidth = window.innerWidth
     this.viewportWidth = Math.max(1, canvas.clientWidth)
     this.viewportHeight = Math.max(1, canvas.clientHeight)
-    this.trackGeometry = getPlaytestViewportGeometry(this.options.trackLayout ?? 'tilted', this.options.laneTilt, this.options.scrollSpeed, this.viewportWidth, this.viewportHeight)
+    this.trackGeometry = getPlaytestViewportGeometry(this.options.trackLayout ?? 'tilted', this.options.laneTilt, this.options.scrollSpeed, this.viewportWidth, this.viewportHeight, this.options.phone)
     this.options.onViewportResize?.(this.viewportWidth, this.viewportHeight)
     const compactViewport = window.innerWidth <= 760 || (window.innerWidth <= 1024 && window.innerHeight <= 540)
-    const dpr = Math.min(nativeDpr, compactViewport || this.options.mobileWeb ? 1.5 : 2)
+    // Keep high-DPI phones near one rendered pixel per CSS pixel. HUD text stays native.
+    const dpr = Math.min(nativeDpr, this.options.phone ? 1 : compactViewport || this.options.mobileWeb ? 1.5 : 2)
     const scale = dpr * this.renderScale
     const width = Math.max(1, Math.round(this.viewportWidth * scale))
     const height = Math.max(1, Math.round(this.viewportHeight * scale))
@@ -688,7 +690,7 @@ export class PlaytestRenderer {
       else if (frameTimeP95 <= FRAME_BUDGET_MS * 1.08 && longFramePercent <= 3) { this.fastWindows++; this.slowWindows = 0 }
       else { this.slowWindows = 0; this.fastWindows = 0 }
       const previousRenderScale = this.renderScale
-      if (this.slowWindows >= 2 && this.renderScale > 0.72) { this.renderScale = Math.max(0.72, this.renderScale - 0.1); this.slowWindows = 0 }
+      if (this.slowWindows >= (this.options.phone ? 1 : 2) && this.renderScale > 0.72) { this.renderScale = Math.max(0.72, this.renderScale - 0.1); this.slowWindows = 0 }
       if (this.fastWindows >= 5 && this.renderScale < 1) { this.renderScale = Math.min(1, this.renderScale + 0.05); this.fastWindows = 0 }
       this.options.onStats?.({ fps, backend: 'WebGL2', renderScale: this.renderScale, notes: this.visibleCount, drawCalls: this.drawCalls, frameTimeP95, frameTimeMax, longFramePercent, clockStalls: this.clockStalls })
       if (this.renderScale !== previousRenderScale) {

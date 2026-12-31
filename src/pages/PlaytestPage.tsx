@@ -84,7 +84,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const restartCopy = runStartTimeRef.current > 0 ? playPauseCopy.restartFromEntry : playPauseCopy.restart
   const showToast = editor.showToast
   const { preferences, setPreferences } = usePreferences()
-  const { portrait, mobileWeb, trackLayout } = usePlaytestViewport(preferences)
+  const { portrait, mobileWeb, phone, trackLayout } = usePlaytestViewport(preferences)
   const canChangeRate = fromEditor && !formalSession
   const showPerformance = fromEditor && !formalSession && !improvising
   const [rateReady, setRateReady] = useState(false)
@@ -350,17 +350,24 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     if (video) syncVideoTime(video, chartTime, chart.backgroundVideoStartTime, getAudio()?.playbackRate ?? 1)
   }, [chart.backgroundVideoStartTime, getAudio])
 
+  const nextVideoCheckRef = useRef(0)
   const syncBackgroundVideoPlayback = useCallback(() => {
     const video = backgroundVideoRef.current
     if (!video) return
     const audio = getAudio()
     const chartTime = audio ? audio.currentTime * 1000 : timeRef.current
-    syncBackgroundVideoTime(chartTime)
-    if (audio && playingRef.current && prerollTimeRef.current === null
-      && canPlayBackgroundVideo(audio, chartTime, chart.backgroundVideoStartTime)) {
+    const shouldPlay = audio && playingRef.current && prerollTimeRef.current === null
+      && canPlayBackgroundVideo(audio, chartTime, chart.backgroundVideoStartTime)
+    // Let phone decoders present frames before seeked/canplay can trigger another seek.
+    const now = performance.now()
+    if (!phone || !shouldPlay || video.paused || video.playbackRate !== audio.playbackRate || now >= nextVideoCheckRef.current) {
+      syncBackgroundVideoTime(chartTime)
+      nextVideoCheckRef.current = now + 750
+    }
+    if (shouldPlay) {
       if (video.paused) void video.play().catch(() => undefined)
     } else if (!video.paused) video.pause()
-  }, [chart.backgroundVideoStartTime, getAudio, syncBackgroundVideoTime])
+  }, [chart.backgroundVideoStartTime, getAudio, phone, syncBackgroundVideoTime])
 
   const updateProgress = useCallback((time: number) => {
     const fraction = Math.max(0, Math.min(1, time / Math.max(1, duration)))
@@ -635,8 +642,8 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       autoplay: false,
       getRecordedNotes: () => recordedRef.current,
       transparentBackground: hasCustomBackground,
-      mobileWeb,
-      initialRenderScale: mobileWeb ? 0.85 : hasVideoBackground ? 0.9 : 1,
+      mobileWeb, phone,
+      initialRenderScale: phone ? 1 : mobileWeb ? 0.85 : hasVideoBackground ? 0.9 : 1,
       beforeDraw: (time, timestamp) => beforeDrawRef.current(time, timestamp),
       openingTrace,
       onStats: showPerformance ? setStats : undefined,
@@ -653,7 +660,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     rendererRef.current = renderer
     setHitLayer(() => renderer.hits)
     return () => { rendererRef.current = null; renderer.destroy() }
-  }, [chart.bpm, chart.bpmChanges, chart.effects, chart.duration, chart.offset, getRenderTime, hasCustomBackground, hasVideoBackground, laneTilt, mobileWeb, noteById, notes, openingTrace, preferences.noteScrollSpeed, showPerformance, trackLayout])
+  }, [chart.bpm, chart.bpmChanges, chart.effects, chart.duration, chart.offset, getRenderTime, hasCustomBackground, hasVideoBackground, laneTilt, mobileWeb, phone, noteById, notes, openingTrace, preferences.noteScrollSpeed, showPerformance, trackLayout])
 
   useLayoutEffect(() => {
     const hits = hitLayer
@@ -975,7 +982,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     return () => window.removeEventListener('blur', releaseAll)
   }, [releaseLane])
 
-  const { halfWidth } = getPlaytestViewportGeometry(trackLayout, laneTilt, preferences.noteScrollSpeed, viewport.width, viewport.height)
+  const { halfWidth } = getPlaytestViewportGeometry(trackLayout, laneTilt, preferences.noteScrollSpeed, viewport.width, viewport.height, phone)
   const laneEdge = (edge: number, y: number) => getPlaytestLanePositionPercent(edge, laneTilt, y, halfWidth)
   const laneX = (lane: number) => getPlaytestLaneCenterPercent(lane, laneTilt, halfWidth)
   const grid = useMemo(() => judgmentGrid(viewport.width, viewport.height, halfWidth, laneTilt),

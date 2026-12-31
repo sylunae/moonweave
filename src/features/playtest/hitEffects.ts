@@ -143,7 +143,7 @@ export class HitEffects {
   reduced = false
   enabled = true
 
-  constructor(private readonly tilt: number, mobile: boolean) {
+  constructor(private readonly tilt: number, private readonly mobile: boolean) {
     this.particles = Array.from({ length: mobile ? 128 : 256 }, emptyParticle)
     this.data = new Float32Array((this.particles.length + 4 * 6) * stride)
   }
@@ -206,7 +206,8 @@ export class HitEffects {
     this.startBurst(lane, time)
     state.power = (good ? .7 : 1) * (hold ? .84 : 1)
     state.hue = hold ? .88 : .12
-    this.spray(lane, time, hold ? 18 : 26, state.power, state.hue)
+    const amount = this.mobile ? (hold ? 10 : 14) : (hold ? 18 : 26)
+    this.spray(lane, time, amount, state.power, state.hue)
   }
 
   sustain(mask: number, time = performance.now()) {

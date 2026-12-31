@@ -67,18 +67,21 @@ export function getPlaytestLaneCenterPercent(lane: number, laneTilt: number, hal
 }
 
 export function getPlaytestViewportGeometry(
-  layout: PlaytestTrackLayout, laneTilt: number, scrollSpeed: number, width: number, height: number,
+  layout: PlaytestTrackLayout, laneTilt: number, scrollSpeed: number, width: number, height: number, phone = false,
 ) {
   const horizon = getPlaytestHorizon(PLAYTEST_HORIZON_MS, scrollSpeed, laneTilt)
+  // Fit the widest projected edge to the phone, independent of its aspect ratio.
+  const fitPhone = phone && width > height
   if (layout === 'tilted') {
     // Keep the full projection inside the stage while limiting the width on ultrawide viewports.
     const projectedWidthLimit = 0.98 / getPlaytestTrackScale(laneTilt, 1)
+    if (fitPhone) return { halfWidth: projectedWidthLimit, horizon }
     const halfWidth = Math.min(getPlaytestTrackHalfWidth(laneTilt), projectedWidthLimit, Math.min(TILTED_TRACK_MAX_WIDTH, height * 1.3) / width)
     return { halfWidth, horizon }
   }
   const halfWidth = layout === 'portrait'
     ? Math.min(1, PORTRAIT_TRACK_MAX_WIDTH / width)
-    : Math.min(0.72, 360 / width, height * 0.53 / width)
+    : fitPhone ? 0.98 : Math.min(0.72, 360 / width, height * 0.53 / width)
   // Scale travel time with the visible distance to keep linear fall speed
   // comparable across different window heights.
   return { halfWidth, horizon: horizon * Math.min(1.6, Math.max(0.65, height / 600)) }
