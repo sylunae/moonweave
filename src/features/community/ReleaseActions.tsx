@@ -41,7 +41,8 @@ export function ReleaseActions({ id, downloaded }: { id: string; downloaded: boo
       const audioUrl = URL.createObjectURL(new Blob([audio.data.slice().buffer], {
         type: audio.name.endsWith('.flac') ? 'audio/flac' : 'audio/mpeg',
       }))
-      platform.startOfficialPlay({ kind: 'official', chart, audioUrl, backgroundUrl, returnRoute: 'community' })
+      const mobileVideoUrl = video ? releaseUrl('mobile/' + id + '.mp4') : undefined
+      platform.startOfficialPlay({ kind: 'official', chart, audioUrl, backgroundUrl, mobileVideoUrl, returnRoute: 'community' })
       navigate('playtest')
     } catch {
       if (!controller.signal.aborted) api.showToast(text('谱面加载失败，请重试', 'Could not load chart. Please retry.'))

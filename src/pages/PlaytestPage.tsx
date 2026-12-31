@@ -1,9 +1,10 @@
+import { PlaytestHud, type PlaytestHudHandle } from '@/features/playtest/PlaytestHud'
 import { ResultCharts } from '@/features/playtest/ResultCharts'
 import { createResult, recordJudgment, type PlayResult } from '@/features/playtest/result'
 import { HitVolumeSlider } from '@/features/playtest/HitVolumeSlider'
 import { HitSound } from '@/features/playtest/hitSound'
 import { useSound } from '@/app/sound'
-import { autoPlayCopy, playHudLabels, timingLabels, playPauseCopy, redZoneCopy, settingsCopy, improvisationCopy as copy } from '@/config/app'
+import { autoPlayCopy, playHudLabels, playPauseCopy, settingsCopy, improvisationCopy as copy } from '@/config/app'
 import { mergeRecording, recordingConflicts } from '@/features/chart/improvisation'
 import { correctImprovisedNotes } from '@/features/chart/improvisationCorrection'
 import { shakeAt, shakeTransform, trackShakes } from '@/features/chart/effects/trackShake'
@@ -17,7 +18,7 @@ import { usePreferences } from '@/app/preferences'
 import { Button } from '@/components/ui/button'
 import { PageLoader } from '@/components/PageLoader'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { compactTapSprite, defaultHoldSprite, defaultTapSprite, mobileHoldSprite, mobileTapSprite, ParticleSprite, redSprite, useParticleAppearance } from '@/features/appearance/ParticleSprite'
+import { compactTapSprite, defaultHoldSprite, defaultTapSprite, mobileHoldSprite, mobileTapSprite, redSprite, useParticleAppearance } from '@/features/appearance/ParticleSprite'
 import { useChart } from '@/features/chart/ChartProvider'
 import { usePlatform } from '@/features/platform/PlatformProvider'
 import type { ChartNote } from '@/features/chart/types'
@@ -30,11 +31,10 @@ import { createRedZoneIndex, RED_HOLD_GRACE_MS, RedZoneTracker } from '@/feature
 import { PlaybackClock } from '@/features/playtest/PlaybackClock'
 import { PlaytestRenderer, type PlaytestStats } from '@/features/playtest/PlaytestRenderer'
 import { judgmentGrid, getPlaytestLaneCenterPercent, getPlaytestLanePositionPercent, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, TOUCH_LANE_START_Y } from '@/features/playtest/playtestGeometry'
-import { accuracyFromUnits, MAX_SCORE, judgmentUnits, scoreFromUnits, type Judgment } from '@/features/playtest/scoring'
+import { accuracyFromUnits, judgmentUnits, scoreFromUnits, type Judgment } from '@/features/playtest/scoring'
 import { usePlaytestViewport } from '@/features/playtest/usePlaytestViewport'
 
 const INITIAL_STATS: PlaytestStats = { fps: 0, backend: 'WebGL2', renderScale: 1, notes: 0, drawCalls: 0, frameTimeP95: 0, frameTimeMax: 0, longFramePercent: 0, clockStalls: 0 }
-const LANES = [0, 1, 2, 3] as const
 const PREROLL_MS = 1000
 const AUTO_TAP_HIGHLIGHT_MS = 85
 const JUDGMENT_MS = 400
@@ -43,14 +43,6 @@ type FeedbackResult = Judgment | 'Red'
 type FeedbackSprite = 'tap' | 'red' | null
 type FeedbackTiming = 'Early' | 'Late'
 type AudioReadyState = 'buffered' | 'media' | 'error'
-type PlaytestFeedback = {
-  id: number
-  lane: number
-  result: FeedbackResult
-  sprite: FeedbackSprite
-  timing?: FeedbackTiming
-}
-
 export default function PlaytestPage({ fromEditor = false, onSettings, settingsOpen = false }: {
   fromEditor?: boolean
   onSettings?: () => void
@@ -76,7 +68,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const audioRef = formalSession ? formalAudioRef : editor.audioRef
   const bufferedAudio = useMemo(() => new BufferedPlaytestAudio(), [audioUrl])
   const getAudio = useCallback(() => bufferedAudio.active ? bufferedAudio : audioRef.current, [audioRef, bufferedAudio])
-  const openingTrace = useMemo(() => import.meta.env.DEV && new URLSearchParams(location.search).get('playtestTrace') === '1'
+  const openingTrace = useMemo(() => new URLSearchParams(location.search).get('playtestTrace') === '1'
     ? new PlaytestOpeningTrace(getAudio)
     : null, [getAudio])
   const currentTime = formalSession ? 0 : editor.currentTime
@@ -85,6 +77,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const showToast = editor.showToast
   const { preferences, setPreferences } = usePreferences()
   const { portrait, mobileWeb, phone, trackLayout } = usePlaytestViewport(preferences)
+  const mobileVideoUrl = phone ? formalSession?.mobileVideoUrl : undefined
   const canChangeRate = fromEditor && !formalSession
   const showPerformance = fromEditor && !formalSession && !improvising
   const [rateReady, setRateReady] = useState(false)
@@ -160,7 +153,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
   const particleAppearance = useParticleAppearance(preferences.particleAppearanceId)
   const useAtlas = atlasFallback || Boolean(particleAppearance)
-  const tapEffectDuration = particleAppearance?.tap.duration ?? 400
+  const hud = useRef<PlaytestHudHandle>(null)
   const centeredJudgment = preferences.judgmentDisplay === 'center'
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const progressRef = useRef<HTMLElement>(null)
@@ -199,8 +192,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const redContactRef = useRef(0)
   const scoringRef = useRef({ judgedTicks: 0, earnedUnits: 0, combo: 0 })
   const resultRef = useRef<PlayResult | null>(null)
-  const feedbackIdRef = useRef(0)
-  const feedbackTimersRef = useRef(new Map<number, number>())
+
   const lastUiUpdateRef = useRef(0)
   const playbackClockRef = useRef(new PlaybackClock())
   const prerollTimeRef = useRef<number | null>(null)
@@ -218,13 +210,8 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const videoActiveRef = useRef(currentTime >= chart.backgroundVideoStartTime)
   const [videoBackgroundActive, setVideoBackgroundActive] = useState(videoActiveRef.current)
   const [stats, setStats] = useState(INITIAL_STATS)
-  const [score, setScore] = useState(0)
-  const [combo, setCombo] = useState(0)
-  const [accuracy, setAccuracy] = useState(100)
-  const [pressed, setPressed] = useState(new Set<number>())
+  const laneButtons = useRef<(HTMLButtonElement | null)[]>([])
   const [holdSprites, setHoldSprites] = useState(new Map<number, 'active' | 'finishing'>())
-  const [feedback, setFeedback] = useState<PlaytestFeedback[]>([])
-  const [latestFeedbackId, setLatestFeedbackId] = useState(0)
   const [completed, setCompleted] = useState(false)
 
   useEffect(() => {
@@ -252,23 +239,17 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     if (!audio) return timeRef.current
     const raw = audio.currentTime * 1000
     if (mediaTailRef.current !== null) return raw - Math.max(0, mediaTailRef.current - performance.now()) * audio.playbackRate
-    const time = audio === bufferedAudio ? raw : playbackClockRef.current.getTime(raw)
+    const time = playbackClockRef.current.getTime(raw)
     if (!offset || (audio.ended && !playingRef.current)) return time
     return Math.min(duration, time - offset * audio.playbackRate)
-  }, [bufferedAudio, duration, getAudio])
+  }, [duration, getAudio])
 
   const emitFeedback = useCallback((lane: number, result: FeedbackResult, sprite: FeedbackSprite, timing?: FeedbackTiming) => {
     openingTrace?.mark('feedback', { lane, result, sprite })
-    const id = ++feedbackIdRef.current
-    const previousTimer = feedbackTimersRef.current.get(lane)
-    if (previousTimer) window.clearTimeout(previousTimer)
-    setFeedback((items) => [...items.filter((item) => item.lane !== lane), { id, lane, result, sprite, timing }])
-    setLatestFeedbackId(id)
-    feedbackTimersRef.current.set(lane, window.setTimeout(() => {
-      setFeedback((items) => items.filter((item) => item.id !== id))
-      feedbackTimersRef.current.delete(lane)
-    }, sprite === 'tap' ? Math.max(520, tapEffectDuration) : 520))
-  }, [openingTrace, tapEffectDuration])
+    const state = scoringRef.current
+    hud.current?.show({ lane, result, sprite, timing }, scoreFromUnits(state.earnedUnits, totalTicks),
+      accuracyFromUnits(state.earnedUnits, state.judgedTicks), state.combo)
+  }, [openingTrace, totalTicks])
 
   const registerJudgment = useCallback((lane: number, time: number, result: Judgment, sprite: FeedbackSprite = null, timing?: FeedbackTiming, offset?: number) => {
     const state = scoringRef.current
@@ -276,11 +257,8 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     state.earnedUnits += judgmentUnits(result)
     state.combo = result === 'Miss' ? 0 : state.combo + 1
     if (resultRef.current) recordJudgment(resultRef.current, time, result, state.combo, offset)
-    setScore(scoreFromUnits(state.earnedUnits, totalTicks))
-    setAccuracy(accuracyFromUnits(state.earnedUnits, state.judgedTicks))
-    setCombo(state.combo)
     emitFeedback(lane, result, sprite, timing)
-  }, [emitFeedback, totalTicks])
+  }, [emitFeedback])
 
   const checkRedZones = useCallback((now: number) => {
     const hits = redTracker.advance(now, pressedRef.current)
@@ -288,7 +266,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     redContactRef.current = hits
     if (!hits) return
     const hadCombo = scoringRef.current.combo > 0
-    if (hadCombo) { scoringRef.current.combo = 0; setCombo(0) }
+    if (hadCombo) scoringRef.current.combo = 0
     if (fresh || hadCombo) for (let lane = 0; lane < 4; lane++) if (hits & (1 << lane)) emitFeedback(lane, 'Red', 'red')
   }, [emitFeedback, redTracker])
 
@@ -302,6 +280,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     let mask = 0
     for (const lane of lanes) mask |= 1 << lane
     rendererRef.current?.hits?.sustain(mask)
+    if (!useAtlas) return
     setHoldSprites((previous) => {
       const next = new Map(previous)
       for (const lane of lanes) next.set(lane, 'active')
@@ -312,7 +291,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       }
       return next.size === previous.size && [...next].every(([lane, state]) => previous.get(lane) === state) ? previous : next
     })
-  }, [noteById])
+  }, [noteById, useAtlas])
 
   const finishHoldSprite = (lane: number) => {
     setHoldSprites((previous) => {
@@ -330,11 +309,11 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       if (pressedRef.current.has(lane) === active) continue
       if (active) pressedRef.current.add(lane)
       else pressedRef.current.delete(lane)
+      laneButtons.current[lane]?.classList.toggle('pressed', active)
       rendererRef.current?.setLanePressed(lane, active)
       changed = true
     }
     if (changed) {
-      setPressed(new Set(pressedRef.current))
       updateActiveHoldLanes()
     }
   }, [updateActiveHoldLanes])
@@ -351,6 +330,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   }, [chart.backgroundVideoStartTime, getAudio])
 
   const nextVideoCheckRef = useRef(0)
+  const videoBaseRateRef = useRef(1)
   const syncBackgroundVideoPlayback = useCallback(() => {
     const video = backgroundVideoRef.current
     if (!video) return
@@ -360,9 +340,13 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       && canPlayBackgroundVideo(audio, chartTime, chart.backgroundVideoStartTime)
     // Let phone decoders present frames before seeked/canplay can trigger another seek.
     const now = performance.now()
-    if (!phone || !shouldPlay || video.paused || video.playbackRate !== audio.playbackRate || now >= nextVideoCheckRef.current) {
+    if (!phone || !shouldPlay || video.paused || videoBaseRateRef.current !== audio.playbackRate) {
       syncBackgroundVideoTime(chartTime)
-      nextVideoCheckRef.current = now + 750
+      videoBaseRateRef.current = audio?.playbackRate ?? 1
+      nextVideoCheckRef.current = now + 500
+    } else if (now >= nextVideoCheckRef.current) {
+      syncVideoTime(video, chartTime, chart.backgroundVideoStartTime, audio.playbackRate, 0.15, true)
+      nextVideoCheckRef.current = now + 500
     }
     if (shouldPlay) {
       if (video.paused) void video.play().catch(() => undefined)
@@ -388,8 +372,9 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     autoTapUntilRef.current = []
     pressedRef.current.clear(); missCursorRef.current = 0; scoringRef.current = { judgedTicks: 0, earnedUnits: 0, combo: 0 }
     resultRef.current = formalSession ? createResult(duration) : null
-    feedbackTimersRef.current.forEach(window.clearTimeout); feedbackTimersRef.current.clear()
-    setFeedback([]); setPressed(new Set()); setHoldSprites(new Map()); setScore(0); setAccuracy(100); setCombo(0); setCompleted(false)
+    hud.current?.reset()
+    laneButtons.current.forEach(button => button?.classList.remove('pressed'))
+    setHoldSprites(new Map()); setCompleted(false)
     prerollTargetRef.current = startTime
     prerollTimeRef.current = startTime - PREROLL_MS
     needsPrerollRef.current = true
@@ -503,13 +488,13 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     checkRedZones(now)
   }, [hitSound, soundEnabled, autoPlay, judgeHead, syncAutoLanes, redZones, checkRedZones, fakeHeads, fakeNotes, holdTicksById, noteById, notesByTime, registerJudgment, updateActiveHoldLanes, windows])
 
-  const trackRef = useRef<HTMLDivElement>(null)
+  const [trackLayer, setTrackLayer] = useState<HTMLDivElement | null>(null)
   const shakes = useMemo(() => trackShakes(chart.effects), [chart.effects])
   const beforeDrawRef = useRef<(time: number, timestamp: number) => void>(() => {})
   useLayoutEffect(() => {
     beforeDrawRef.current = (time, timestamp) => {
       const active = canJudge()
-      const layer = trackRef.current
+      const layer = trackLayer
       if (layer) {
         const transform = active && !preferences.reduceMotion ? shakeTransform(shakeAt(shakes, time)) : ''
         if (layer.style.transform !== transform) layer.style.transform = transform
@@ -522,7 +507,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         lastUiUpdateRef.current = timestamp
       }
     }
-  }, [canJudge, processFrame, syncBackgroundVideoPlayback, updateProgress, shakes, preferences.reduceMotion])
+  }, [canJudge, processFrame, syncBackgroundVideoPlayback, updateProgress, shakes, preferences.reduceMotion, trackLayer])
 
   useEffect(() => {
     const audio = audioRef.current
@@ -593,7 +578,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       }
       video.pause()
     }
-  }, [audioRef, backgroundUrl, bufferedAudio, syncBackgroundVideoPlayback])
+  }, [audioRef, backgroundUrl, mobileVideoUrl, bufferedAudio, syncBackgroundVideoPlayback])
 
   useEffect(() => {
     if (!openingTrace) return
@@ -630,7 +615,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       document.removeEventListener('fullscreenchange', markViewport)
       document.removeEventListener('visibilitychange', markVisibility)
     }
-  }, [audioRef, backgroundUrl, openingTrace])
+  }, [audioRef, backgroundUrl, mobileVideoUrl, openingTrace])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -646,7 +631,17 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       initialRenderScale: phone ? 1 : mobileWeb ? 0.85 : hasVideoBackground ? 0.9 : 1,
       beforeDraw: (time, timestamp) => beforeDrawRef.current(time, timestamp),
       openingTrace,
-      onStats: showPerformance ? setStats : undefined,
+      onStats: showPerformance || openingTrace ? stats => {
+        if (showPerformance) setStats(stats)
+        const video = backgroundVideoRef.current
+        if (!openingTrace || !video) return
+        const quality = video.getVideoPlaybackQuality?.()
+        openingTrace.mark('video-stats', {
+          width: video.videoWidth, height: video.videoHeight, currentTime: video.currentTime,
+          dropped: quality?.droppedVideoFrames, total: quality?.totalVideoFrames,
+          fps: stats.fps, frameTimeP95: stats.frameTimeP95, clockStalls: stats.clockStalls,
+        })
+      } : undefined,
       onViewportResize: (width, height) => setViewport((current) => current.width === width && current.height === height ? current : { width, height }),
     })
     for (const id of judgedRef.current.keys()) renderer.hideNote(id)
@@ -679,7 +674,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
 
   useEffect(() => {
     resetRun(runStartTimeRef.current)
-    return () => { playingRef.current = false; prerollEpochRef.current += 1; cancelAnimationFrame(prerollFrameRef.current); getAudio()?.pause(); feedbackTimersRef.current.forEach(window.clearTimeout) }
+    return () => { playingRef.current = false; prerollEpochRef.current += 1; cancelAnimationFrame(prerollFrameRef.current); getAudio()?.pause() }
   // This initializes a run when the playtest mounts; editor time changes are intentionally ignored afterward.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -737,7 +732,11 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         const startedAudio = getAudio()
         if (!startedAudio) return
         openingTrace?.mark('play-resolved', startedAudio.currentTime * 1000)
-        if (startedAudio !== bufferedAudio) playbackClockRef.current.start(audio.currentTime * 1000, performance.now(), audio.playbackRate, { waitForProgress: leavingPreroll })
+        // Web Audio output timestamps can also advance in chunks. Smooth both
+        // sources, but a scheduled source already established progress in preroll.
+        playbackClockRef.current.start(startedAudio.currentTime * 1000, performance.now(), startedAudio.playbackRate, {
+          waitForProgress: leavingPreroll && startedAudio !== bufferedAudio,
+        })
         prerollTimeRef.current = null
         setRateReady(true)
         playingRef.current = true; setPlaying(true)
@@ -818,8 +817,8 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     const now = getRenderTime()
     openingTrace?.mark('lane-down', { lane, chartMs: now, judging })
     if (judging) processFrame(now) // Advance with the old key state before this transition.
-    const next = new Set(pressedRef.current).add(lane)
-    pressedRef.current = next; setPressed(next)
+    pressedRef.current.add(lane)
+    laneButtons.current[lane]?.classList.add('pressed')
     rendererRef.current?.setLanePressed(lane, true)
     if (judging) hitLane(lane, now)
     updateActiveHoldLanes()
@@ -830,7 +829,9 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     if (autoPlay || !pressedRef.current.has(lane)) return
     if (!exitOpenRef.current && canJudge()) processFrame(getRenderTime())
     redContactRef.current &= ~(1 << lane)
-    const next = new Set(pressedRef.current); next.delete(lane); pressedRef.current = next; setPressed(next); rendererRef.current?.setLanePressed(lane, false)
+    pressedRef.current.delete(lane)
+    laneButtons.current[lane]?.classList.remove('pressed')
+    rendererRef.current?.setLanePressed(lane, false)
     let active: ChartNote | undefined
     for (const id of holdStartsRef.current.keys()) {
       const note = noteById.get(id)
@@ -989,18 +990,8 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     [viewport.width, viewport.height, halfWidth, laneTilt])
   const trackTopInset = laneEdge(0, 0)
   const trackBottomInset = laneEdge(0, 1)
-  const judgmentFeedback = centeredJudgment ? feedback.filter(({ id }) => id === latestFeedbackId) : feedback
-  const judgments = judgmentFeedback.map((effect) => <div
-    key={effect.id}
-    className={`playtest-judgment ${centeredJudgment ? 'centered' : 'on-lane'}`}
-    style={centeredJudgment ? undefined : { left: `${laneX(effect.lane)}%` }}
-  >
-    <div className={`playtest-judge-text ${effect.result.toLowerCase()}`}>
-      {effect.result === 'Red' ? text(redZoneCopy.hit.zh, redZoneCopy.hit.en) : effect.result}
-      {effect.timing && <small data-timing={effect.timing}>{timingLabels[effect.timing]}</small>}
-    </div>
-  </div>)
-
+  const score = scoreFromUnits(scoringRef.current.earnedUnits, totalTicks)
+  const accuracy = accuracyFromUnits(scoringRef.current.earnedUnits, scoringRef.current.judgedTicks)
   return <div className="playtest-page page-enter" data-orientation={portrait ? 'portrait' : 'landscape'} style={{
     '--lane-word-size': `${viewport.width * halfWidth / 23}px`,
     '--judgment-duration': `${JUDGMENT_MS}ms`,
@@ -1010,8 +1001,14 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   } as React.CSSProperties}>
     {formalSession && <audio ref={formalAudioRef} src={audioUrl} preload="auto" />}
     {backgroundUrl && chart.backgroundType === 'image' && <img key={backgroundUrl} className="playtest-background" src={backgroundUrl} alt="" decoding="async" />}
-    {backgroundUrl && chart.backgroundType === 'video' && <video key={backgroundUrl} ref={backgroundVideoRef} className="playtest-background" data-active={videoBackgroundActive} src={backgroundUrl} muted loop playsInline preload="metadata" disablePictureInPicture />}
-    <div className="playtest-track-layer" ref={trackRef}>
+    {backgroundUrl && chart.backgroundType === 'video' && <video
+      key={mobileVideoUrl ?? backgroundUrl} ref={backgroundVideoRef} className="playtest-background"
+      data-active={videoBackgroundActive} src={mobileVideoUrl ? undefined : backgroundUrl}
+      muted loop playsInline preload={phone ? 'auto' : 'metadata'} disablePictureInPicture>
+      {mobileVideoUrl && <source src={mobileVideoUrl} type="video/mp4" />}
+      {mobileVideoUrl && <source src={backgroundUrl} type="video/mp4" />}
+    </video>}
+    <div className="playtest-track-layer" ref={setTrackLayer}>
       {preferences.trackBackgroundBlur && hasCustomBackground && (!hasVideoBackground || videoBackgroundActive) &&
         <div className="playtest-track-background-dimming" aria-hidden="true" style={{
           clipPath: `polygon(${trackTopInset}% 0, ${100 - trackTopInset}% 0, ${100 - trackBottomInset}% 100%, ${trackBottomInset}% 100%)`,
@@ -1023,28 +1020,6 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         <polygon points={`${grid.top[0]},0 ${grid.top[4]},0 ${grid.bottom[4]},${grid.height} ${grid.bottom[0]},${grid.height}`} />
         {[1, 2, 3].map(i => <line key={i} x1={grid.top[i]} y1={0} x2={grid.bottom[i]} y2={grid.height} />)}
       </svg>
-      {useAtlas && LANES.map((lane) => {
-        const effect = feedback.find((item) => item.lane === lane && item.sprite === 'tap')
-        return <ParticleSprite key={lane} playbackId={effect?.id ?? null} hidden={!effect}
-          className={effect && `playtest-hit-effect ${effect.result.toLowerCase()}`}
-          style={{ left: `${laneX(lane)}%` }}
-          defaultSrc={tapSpriteSrc} atlas={particleAppearance?.tap} transformFrames reduceMotion={preferences.reduceMotion}
-        />
-      })}
-      {feedback.map((effect) => effect.sprite === 'red' && <ParticleSprite
-        key={effect.id} className="playtest-hit-effect red" style={{ left: `${laneX(effect.lane)}%` }}
-        defaultSrc={redSprite} reduceMotion={preferences.reduceMotion}
-      />)}
-      {!centeredJudgment && judgments}
-      {useAtlas && LANES.map((lane) => {
-        const state = holdSprites.get(lane)
-        return <ParticleSprite key={lane} playbackId={state ? 1 : null} hidden={!state}
-          className={state && (state === 'finishing' ? 'playtest-hold-effect finishing' : 'playtest-hold-effect')}
-          style={{ left: `${laneX(lane)}%` }}
-          defaultSrc={holdSpriteSrc} atlas={particleAppearance?.hold} loop transformFrames reduceMotion={preferences.reduceMotion}
-          onAnimationEnd={state === 'finishing' ? () => finishHoldSprite(lane) : undefined}
-        />
-      })}
     </div>
     <header className="playtest-header">
       <Button ref={pauseTriggerRef} variant="outline" size="icon" aria-label={text(playPauseCopy.pause.zh, playPauseCopy.pause.en)} aria-haspopup="dialog" aria-expanded={pauseOpen && !settingsOpen && !exitStep} onClick={openPause}><Pause /></Button>
@@ -1054,30 +1029,13 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         {playbackRate}×
       </Button>}
     </header>
-    <aside className="playtest-score">
-      <div>
-        <span>{playHudLabels.score}</span>
-        <strong>{score.toString().padStart(8, '0')}</strong>
-        <div className="playtest-score-track" aria-hidden="true">
-          <i style={{ transform: `scaleX(${score / MAX_SCORE})` }} />
-        </div>
-      </div>
-      <div>
-        <span>{playHudLabels.accuracy}</span>
-        <strong>{accuracy.toFixed(2)}%</strong>
-      </div>
-    </aside>
+    <PlaytestHud ref={hud} track={trackLayer} laneX={laneX} centeredJudgment={centeredJudgment}
+      useAtlas={useAtlas} holdSprites={holdSprites} holdSpriteSrc={holdSpriteSrc} finishHoldSprite={finishHoldSprite}
+      tapSpriteSrc={tapSpriteSrc} particleAppearance={particleAppearance} reduceMotion={preferences.reduceMotion} />
     {showPerformance && <aside className="playtest-performance">
       <div><Gauge /><span><b>{stats.fps || '—'} FPS · P95 {stats.frameTimeP95.toFixed(1)} MS</b><small>MAX {stats.frameTimeMax.toFixed(1)} MS · {Math.round(stats.renderScale * 100)}% SCALE</small></span></div>
       <div><Sparkles /><span><b>{stats.notes} NOTES</b><small>{stats.longFramePercent.toFixed(1)}% LONG · {stats.clockStalls} CLOCK STALLS</small></span></div>
     </aside>}
-    <div className="playtest-hud">
-      <div className="playtest-combo" data-label={combo > 0 ? playHudLabels.combo : undefined}>
-        {combo > 0 && <b key={combo}>{combo}</b>}
-        {combo >= 100 && <i key={`streak-${Math.floor(combo / 100)}`} aria-hidden="true" />}
-      </div>
-      {centeredJudgment && judgments}
-    </div>
     {!playing && !pauseOpen && !completed && !exitStep && !settingsOpen && (
       <section className="playtest-ready" aria-label={chart.title}>
         <strong>{chart.title}</strong>
@@ -1094,7 +1052,10 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       key={`${key}-${lane}`}
       data-sound="none"
       aria-label={text(`轨道 ${lane + 1}，按键 ${key}`, `Lane ${lane + 1}, key ${key}`)}
-      className={pressed.has(lane) ? 'pressed' : ''}
+      ref={button => {
+        laneButtons.current[lane] = button
+        button?.classList.toggle('pressed', pressedRef.current.has(lane))
+      }}
       style={{
         '--lane-x': `${laneX(lane)}%`,
         '--lane-touch-clip': `polygon(${laneEdge(lane, TOUCH_LANE_START_Y)}% 0, ${laneEdge(lane + 1, TOUCH_LANE_START_Y)}% 0, ${laneEdge(lane + 1, 1)}% 100%, ${laneEdge(lane, 1)}% 100%)`,

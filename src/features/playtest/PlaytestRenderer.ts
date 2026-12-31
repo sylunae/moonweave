@@ -323,7 +323,7 @@ export class PlaytestRenderer {
   constructor(private readonly options: PlaytestRendererOptions) {
     const gl = options.canvas.getContext('webgl2', {
       alpha: options.transparentBackground === true,
-      antialias: !options.mobileWeb,
+      antialias: options.phone || !options.mobileWeb,
       depth: false,
       powerPreference: 'high-performance',
       preserveDrawingBuffer: false,
@@ -341,7 +341,7 @@ export class PlaytestRenderer {
     const purple = noteColor('playNotePurple')
     this.palette = new Float32Array([...cyan, ...purple, ...purple, ...cyan])
     this.redColor = noteColor('redZone')
-    this.renderScale = Math.max(0.72, Math.min(1, options.initialRenderScale ?? 1))
+    this.renderScale = options.phone ? 1 : Math.max(0.72, Math.min(1, options.initialRenderScale ?? 1))
     this.notes = [...options.notes].sort((a, b) => a.time - b.time)
     this.geometry = createSpeedGeometry(this.notes.filter(note => !note.animation), options.effects)
     for (const { animation, notes } of groupNoteMotion(this.notes.filter(note => note.animation))) {
@@ -458,8 +458,7 @@ export class PlaytestRenderer {
     this.trackGeometry = getPlaytestViewportGeometry(this.options.trackLayout ?? 'tilted', this.options.laneTilt, this.options.scrollSpeed, this.viewportWidth, this.viewportHeight, this.options.phone)
     this.options.onViewportResize?.(this.viewportWidth, this.viewportHeight)
     const compactViewport = window.innerWidth <= 760 || (window.innerWidth <= 1024 && window.innerHeight <= 540)
-    // Keep high-DPI phones near one rendered pixel per CSS pixel. HUD text stays native.
-    const dpr = Math.min(nativeDpr, this.options.phone ? 1 : compactViewport || this.options.mobileWeb ? 1.5 : 2)
+    const dpr = Math.min(nativeDpr, compactViewport || this.options.mobileWeb ? 1.5 : 2)
     const scale = dpr * this.renderScale
     const width = Math.max(1, Math.round(this.viewportWidth * scale))
     const height = Math.max(1, Math.round(this.viewportHeight * scale))
@@ -685,12 +684,14 @@ export class PlaytestRenderer {
       const longFrameThreshold = Math.max(medianFrameTime * 1.5, medianFrameTime + 3)
       const longFrames = sortedFrameTimes.filter((frameTime) => frameTime > longFrameThreshold).length
       const longFramePercent = sortedFrameTimes.length ? longFrames / sortedFrameTimes.length * 100 : 0
-      if (!this.options.getPlaying() || document.hidden) { this.slowWindows = 0; this.fastWindows = 0 }
+      // Reallocating the phone drawing buffer during play causes hitches and
+      // cannot correct a slow decoder, a capped display or an uneven audio clock.
+      if (this.options.phone || !this.options.getPlaying() || document.hidden) { this.slowWindows = 0; this.fastWindows = 0 }
       else if (medianFrameTime > FRAME_BUDGET_MS * 1.15 || longFramePercent >= 12 || frameTimeMax >= 50) { this.slowWindows++; this.fastWindows = 0 }
       else if (frameTimeP95 <= FRAME_BUDGET_MS * 1.08 && longFramePercent <= 3) { this.fastWindows++; this.slowWindows = 0 }
       else { this.slowWindows = 0; this.fastWindows = 0 }
       const previousRenderScale = this.renderScale
-      if (this.slowWindows >= (this.options.phone ? 1 : 2) && this.renderScale > 0.72) { this.renderScale = Math.max(0.72, this.renderScale - 0.1); this.slowWindows = 0 }
+      if (this.slowWindows >= 2 && this.renderScale > 0.72) { this.renderScale = Math.max(0.72, this.renderScale - 0.1); this.slowWindows = 0 }
       if (this.fastWindows >= 5 && this.renderScale < 1) { this.renderScale = Math.min(1, this.renderScale + 0.05); this.fastWindows = 0 }
       this.options.onStats?.({ fps, backend: 'WebGL2', renderScale: this.renderScale, notes: this.visibleCount, drawCalls: this.drawCalls, frameTimeP95, frameTimeMax, longFramePercent, clockStalls: this.clockStalls })
       if (this.renderScale !== previousRenderScale) {

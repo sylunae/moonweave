@@ -403,3 +403,16 @@ it('keeps the final note playable after native playback ends for a positive offs
   expect(state.hideNote).toHaveBeenCalledWith('last')
   expect(document.querySelector('.playtest-judgment')?.textContent?.toLowerCase()).toContain('perfect')
 })
+it.each([true, false])('selects the community video rendition and retains the original on phone=%s', phone => {
+  vi.stubGlobal('sylunae', phone ? undefined : {})
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query.includes('(pointer: coarse)'), addEventListener() {}, removeEventListener() {},
+  }))
+  state.session = { chart: { ...DEFAULT_CHART, duration: 60000, backgroundType: 'video' },
+    audioUrl: 'blob:audio', backgroundUrl: '/original.mp4', mobileVideoUrl: '/mobile.mp4', returnRoute: 'community' }
+  render(<PlaytestPage />)
+  const video = document.querySelector('video')!
+  if (phone) {
+    expect(Array.from(video.querySelectorAll('source'), source => source.getAttribute('src'))).toEqual(['/mobile.mp4', '/original.mp4'])
+  } else expect(video.getAttribute('src')).toBe('/original.mp4')
+})

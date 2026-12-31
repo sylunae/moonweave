@@ -46,14 +46,17 @@ it.each([500, 932, 1200])('presents a complete frame when adapting resolution or
     frame(16)
     expect(hasFrame).toBe(true)
     const initialWidth = width
-    expect(initialWidth).toBe(phone ? windowWidth : Math.round(windowWidth * (windowWidth <= 760 ? 1.5 : 1.25) * 0.9))
+    expect(initialWidth).toBe(phone ? Math.round(windowWidth * 1.5) : Math.round(windowWidth * (windowWidth <= 760 ? 1.5 : 1.25) * 0.9))
     // A steady 30 FPS has no relative long frames but exceeds the 60 FPS budget.
     for (let i = 1; i <= 60; i++) frame(16 + i * 1000 / 30)
     expect(hasFrame).toBe(true)
     expect(stats.at(-1)?.longFramePercent).toBe(0)
-    expect(stats.at(-1)?.renderScale).toBeCloseTo(0.8)
+    expect(stats.at(-1)?.renderScale).toBeCloseTo(phone ? 1 : 0.8)
     frame(2032)
-    expect(width).toBeLessThan(initialWidth)
+    if (phone) {
+      expect(canvas.getContext).toHaveBeenCalledWith('webgl2', expect.objectContaining({ antialias: true }))
+      expect(width).toBe(initialWidth)
+    } else expect(width).toBeLessThan(initialWidth)
     expect(hasFrame).toBe(true)
 
     const beforeResize = width
