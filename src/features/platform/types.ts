@@ -5,5 +5,5 @@ export interface OfficialPlaySession {
   chart: Chart
   audioUrl: string
   backgroundUrl: string
-  returnRoute: 'manage' | 'editor'
+  returnRoute: 'manage' | 'editor' | 'community'
 }

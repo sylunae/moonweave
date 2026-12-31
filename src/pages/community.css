@@ -142,3 +142,5 @@
   .community-version b { width: 38px; font-size: 12px; }
 
 }
+.community-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding: 8px 16px 16px; }
+.community-actions .game-button[aria-pressed=true] { --edge: var(--brand); --fill: var(--accent-soft); color: var(--accent-deep); }

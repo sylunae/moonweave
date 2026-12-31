@@ -1,3 +1,4 @@
+import releases from '@/shared/community.json'
 type Review = 'Stable' | 'Alpha'
 
 function chart(id: string, level: number, name: string, mapper: string, notes: number, review: Review, downloaded = false) {
@@ -103,7 +104,14 @@ const sampleSongs = [...collections, ...uploads.map(({ source, ...metadata }) =>
 }))]
 
 const normalize = (value: string) => value.normalize('NFKC').toLowerCase()
-const catalog = sampleSongs.map(song => ({
+const published = releases.map(item => ({
+  id: item.id, title: item.title, artist: item.artist, cover: item.cover,
+  versions: [audio(item.id, 'Original', null, item.bpm,
+    Math.floor(item.duration / 60) + ':' + String(item.duration % 60).padStart(2, '0'),
+    [chart(item.id, item.level, item.name, 'Sylunae', item.notes, 'Alpha')])],
+}))
+
+const indexSongs = (songs: typeof sampleSongs) => songs.map(song => ({
   ...song,
   versions: song.versions.map(version => ({
     ...version,
@@ -115,7 +123,11 @@ const catalog = sampleSongs.map(song => ({
   })),
 }))
 
-export function filterSongs(query: string, range: string, downloadedOnly: boolean, review = 'all') {
+const demoCatalog = indexSongs(sampleSongs)
+const releaseCatalog = indexSongs(published)
+
+export function filterSongs(query: string, range: string, downloadedOnly: boolean, review = 'all', installed?: ReadonlySet<string>) {
+  const catalog = installed ? releaseCatalog : demoCatalog
   const terms = normalize(query).trim().split(/\s+/).map(term => {
     const level = /^lv\.?(\d+)$/.exec(term)
     return level ? Number(level[1]) : term
@@ -123,10 +135,10 @@ export function filterSongs(query: string, range: string, downloadedOnly: boolea
   return catalog.flatMap(song => {
     let stable = 0, count = 0, min = Infinity, max = 0
     const versions = song.versions.flatMap(version => {
-      const charts = version.charts.filter(c =>
+      const charts = version.charts.map(c => installed ? { ...c, downloaded: installed.has(c.id) } : c).filter(c =>
         (!downloadedOnly || c.downloaded) &&
         (review === 'all' || review === c.review) &&
-        (range === 'all' || (range === 'low' ? c.level <= 10 : range === 'mid' ? c.level > 10 && c.level <= 20 : c.level > 20)) &&
+        (range === 'all' || (range === 'low' ? c.level > 0 && c.level <= 10 : range === 'mid' ? c.level > 10 && c.level <= 20 : c.level > 20)) &&
         terms.every(term => {
           if (typeof term === 'number') return c.level === term
           if (term.startsWith('@')) return normalize(c.mapper).startsWith(term.slice(1))

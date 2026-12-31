@@ -1,3 +1,5 @@
+import { ResultCharts } from '@/features/playtest/ResultCharts'
+import { createResult, recordJudgment, type PlayResult } from '@/features/playtest/result'
 import { HitVolumeSlider } from '@/features/playtest/HitVolumeSlider'
 import { HitSound } from '@/features/playtest/hitSound'
 import { useSound } from '@/app/sound'
@@ -196,7 +198,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const fakeCursorRef = useRef(0)
   const redContactRef = useRef(0)
   const scoringRef = useRef({ judgedTicks: 0, earnedUnits: 0, combo: 0 })
-  const resultCountsRef = useRef<Record<Judgment, number>>({ Perfect: 0, Good: 0, Miss: 0 })
+  const resultRef = useRef<PlayResult | null>(null)
   const feedbackIdRef = useRef(0)
   const feedbackTimersRef = useRef(new Map<number, number>())
   const lastUiUpdateRef = useRef(0)
@@ -231,12 +233,29 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     return () => document.body.classList.remove('official-play', 'improvisation-play')
   }, [formalSession, improvising])
 
+  // Notes already include the chart offset. Apply the player's correction
+  // once, in real milliseconds, to the shared draw and input timeline.
+  const offsetRef = useRef(preferences.playOffsetMs ?? 0)
+  const mediaTailRef = useRef<number | null>(null)
+  useLayoutEffect(() => { offsetRef.current = preferences.playOffsetMs ?? 0 }, [preferences.playOffsetMs])
+  const canJudge = useCallback(() => {
+    if (!playingRef.current) return false
+    const lead = prerollTimeRef.current
+    if (lead !== null) return offsetRef.current < 0 && lead >= prerollTargetRef.current + offsetRef.current
+    return mediaTailRef.current !== null || getAudio()?.paused === false
+  }, [getAudio])
+
   const getRenderTime = useCallback(() => {
-    if (prerollTimeRef.current !== null) return prerollTimeRef.current
+    const offset = offsetRef.current
+    if (prerollTimeRef.current !== null) return prerollTimeRef.current - offset
     const audio = getAudio()
-    if (audio === bufferedAudio) return audio.currentTime * 1000
-    return audio ? playbackClockRef.current.getTime(audio.currentTime * 1000) : timeRef.current
-  }, [bufferedAudio, getAudio])
+    if (!audio) return timeRef.current
+    const raw = audio.currentTime * 1000
+    if (mediaTailRef.current !== null) return raw - Math.max(0, mediaTailRef.current - performance.now()) * audio.playbackRate
+    const time = audio === bufferedAudio ? raw : playbackClockRef.current.getTime(raw)
+    if (!offset || (audio.ended && !playingRef.current)) return time
+    return Math.min(duration, time - offset * audio.playbackRate)
+  }, [bufferedAudio, duration, getAudio])
 
   const emitFeedback = useCallback((lane: number, result: FeedbackResult, sprite: FeedbackSprite, timing?: FeedbackTiming) => {
     openingTrace?.mark('feedback', { lane, result, sprite })
@@ -251,12 +270,12 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     }, sprite === 'tap' ? Math.max(520, tapEffectDuration) : 520))
   }, [openingTrace, tapEffectDuration])
 
-  const registerJudgment = useCallback((lane: number, result: Judgment, sprite: FeedbackSprite = null, timing?: FeedbackTiming) => {
+  const registerJudgment = useCallback((lane: number, time: number, result: Judgment, sprite: FeedbackSprite = null, timing?: FeedbackTiming, offset?: number) => {
     const state = scoringRef.current
     state.judgedTicks++
     state.earnedUnits += judgmentUnits(result)
     state.combo = result === 'Miss' ? 0 : state.combo + 1
-    resultCountsRef.current[result] += 1
+    if (resultRef.current) recordJudgment(resultRef.current, time, result, state.combo, offset)
     setScore(scoreFromUnits(state.earnedUnits, totalTicks))
     setAccuracy(accuracyFromUnits(state.earnedUnits, state.judgedTicks))
     setCombo(state.combo)
@@ -355,17 +374,19 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
 
   const resetRun = useCallback((startTime: number) => {
     prerollEpochRef.current += 1; cancelAnimationFrame(prerollFrameRef.current)
+    mediaTailRef.current = null
     judgedRef.current.clear(); holdStartsRef.current.clear(); holdTicksRef.current.clear(); droppedHoldsRef.current.clear()
     redTracker.reset(startTime); redContactRef.current = 0; fakeCursorRef.current = 0
     while (fakeCursorRef.current < fakeNotes.length && fakeNotes[fakeCursorRef.current].time < startTime) fakeCursorRef.current++
     autoTapUntilRef.current = []
-    pressedRef.current.clear(); missCursorRef.current = 0; scoringRef.current = { judgedTicks: 0, earnedUnits: 0, combo: 0 }; resultCountsRef.current = { Perfect: 0, Good: 0, Miss: 0 }
+    pressedRef.current.clear(); missCursorRef.current = 0; scoringRef.current = { judgedTicks: 0, earnedUnits: 0, combo: 0 }
+    resultRef.current = formalSession ? createResult(duration) : null
     feedbackTimersRef.current.forEach(window.clearTimeout); feedbackTimersRef.current.clear()
     setFeedback([]); setPressed(new Set()); setHoldSprites(new Map()); setScore(0); setAccuracy(100); setCombo(0); setCompleted(false)
     prerollTargetRef.current = startTime
     prerollTimeRef.current = startTime - PREROLL_MS
     needsPrerollRef.current = true
-    rendererRef.current?.reset(startTime - PREROLL_MS)
+    rendererRef.current?.reset(startTime - PREROLL_MS - offsetRef.current)
     for (const note of notesByTime) {
       if (note.time >= startTime) break
       judgedRef.current.set(note.id, 'Miss')
@@ -382,7 +403,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     backgroundVideoRef.current?.pause()
     syncBackgroundVideoTime(startTime)
     playingRef.current = false; setPlaying(false)
-  }, [fakeHeads, fakeNotes, getAudio, holdTicksById, notesByTime, redTracker, syncBackgroundVideoTime, updateProgress])
+  }, [duration, formalSession, fakeHeads, fakeNotes, getAudio, holdTicksById, notesByTime, redTracker, syncBackgroundVideoTime, updateProgress])
 
   const judgeHead = useCallback((note: ChartNote, result: Judgment, now: number, timing?: FeedbackTiming) => {
     if (result !== 'Miss') {
@@ -396,7 +417,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       holdStartsRef.current.set(note.id, { result, hitTime: result === 'Miss' ? undefined : now }); holdTicksRef.current.set(note.id, 0); droppedHoldsRef.current.delete(note.id)
       rendererRef.current?.setHoldActive(note.id, true); updateActiveHoldLanes()
     } else { judgedRef.current.set(note.id, result); rendererRef.current?.hideNote(note.id) }
-    registerJudgment(note.lane, result, note.kind !== 'hold' && result !== 'Miss' ? 'tap' : null, timing)
+    registerJudgment(note.lane, note.time, result, note.kind !== 'hold' && result !== 'Miss' ? 'tap' : null, timing, now - note.time)
   }, [hitSound, soundEnabled, openingTrace, registerJudgment, updateActiveHoldLanes])
 
   const processFrame = useCallback((now: number) => {
@@ -432,7 +453,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       let nextTickIndex = firstTickIndex
       const held = autoPlay ? !redZones.contains(note.lane, now) : pressedRef.current.has(note.lane) && !droppedHoldsRef.current.has(id)
       while (nextTickIndex < ticks.length && ticks[nextTickIndex] <= now) {
-        registerJudgment(note.lane, (autoPlay || (pressedRef.current.has(note.lane) && !droppedHoldsRef.current.has(id))) ? 'Perfect' : 'Miss')
+        registerJudgment(note.lane, ticks[nextTickIndex], (autoPlay || (pressedRef.current.has(note.lane) && !droppedHoldsRef.current.has(id))) ? 'Perfect' : 'Miss')
         if (held) rendererRef.current?.hits?.pulse(note.lane)
         nextTickIndex += 1
       }
@@ -462,7 +483,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     while (missCursorRef.current < notesByTime.length && now - notesByTime[missCursorRef.current].time > windows[2]) {
       const note = notesByTime[missCursorRef.current++]
       if (fakeHeads.has(note.id) || judgedRef.current.has(note.id) || holdStartsRef.current.has(note.id)) continue
-      registerJudgment(note.lane, 'Miss', null, 'Late')
+      registerJudgment(note.lane, note.time, 'Miss', null, 'Late')
       if (note.kind === 'hold') {
         holdStartsRef.current.set(note.id, { result: 'Miss' })
         holdTicksRef.current.set(note.id, 0)
@@ -480,7 +501,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const beforeDrawRef = useRef<(time: number, timestamp: number) => void>(() => {})
   useLayoutEffect(() => {
     beforeDrawRef.current = (time, timestamp) => {
-      const active = playingRef.current && prerollTimeRef.current === null && getAudio()?.paused === false
+      const active = canJudge()
       const layer = trackRef.current
       if (layer) {
         const transform = active && !preferences.reduceMotion ? shakeTransform(shakeAt(shakes, time)) : ''
@@ -494,13 +515,15 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         lastUiUpdateRef.current = timestamp
       }
     }
-  }, [getAudio, processFrame, syncBackgroundVideoPlayback, updateProgress, shakes, preferences.reduceMotion])
+  }, [canJudge, processFrame, syncBackgroundVideoPlayback, updateProgress, shakes, preferences.reduceMotion])
 
   useEffect(() => {
     const audio = audioRef.current
-    const handleEnded = (event: Event) => {
+    let tailTimer: number | undefined
+    const finish = () => {
       const endedAudio = getAudio()
-      if (!endedAudio || event.currentTarget !== endedAudio) return
+      if (!endedAudio) return
+      mediaTailRef.current = null
       const endedAt = endedAudio.currentTime * 1000
       processFrame(endedAt)
       releaseAutoLanes()
@@ -513,9 +536,26 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       if (improvising) { setRecordingEnded(true); exitOpenRef.current = true; setExitStep('save') }
       else if (formalSession) setCompleted(true)
     }
+    // Keep late-shifted notes playable until the corrected clock reaches the end.
+    const drain = () => {
+      const until = mediaTailRef.current
+      if (until === null) return
+      const remaining = until - performance.now()
+      if (remaining <= 0) finish()
+      else tailTimer = window.setTimeout(drain, Math.ceil(remaining))
+    }
+    const handleEnded = (event: Event) => {
+      if (event.currentTarget !== getAudio()) return
+      if (offsetRef.current > 0 && playingRef.current) {
+        mediaTailRef.current = performance.now() + offsetRef.current
+        drain()
+      } else finish()
+    }
+    drain()
     audio?.addEventListener('ended', handleEnded)
     bufferedAudio.addEventListener('ended', handleEnded)
     return () => {
+      window.clearTimeout(tailTimer)
       audio?.removeEventListener('ended', handleEnded)
       bufferedAudio.removeEventListener('ended', handleEnded)
     }
@@ -767,7 +807,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
 
   const pressLane = useCallback((lane: number) => {
     if (autoPlay || pauseOpen || settingsOpen || pressedRef.current.has(lane)) return
-    const judging = playingRef.current && !exitOpenRef.current && prerollTimeRef.current === null && !getAudio()?.paused
+    const judging = !exitOpenRef.current && canJudge()
     const now = getRenderTime()
     openingTrace?.mark('lane-down', { lane, chartMs: now, judging })
     if (judging) processFrame(now) // Advance with the old key state before this transition.
@@ -777,11 +817,11 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     if (judging) hitLane(lane, now)
     updateActiveHoldLanes()
     if (judging) checkRedZones(now)
-  }, [autoPlay, checkRedZones, getAudio, getRenderTime, hitLane, openingTrace, pauseOpen, processFrame, settingsOpen, updateActiveHoldLanes])
+  }, [autoPlay, checkRedZones, canJudge, getRenderTime, hitLane, openingTrace, pauseOpen, processFrame, settingsOpen, updateActiveHoldLanes])
 
   const releaseLane = useCallback((lane: number) => {
     if (autoPlay || !pressedRef.current.has(lane)) return
-    if (playingRef.current && !exitOpenRef.current && prerollTimeRef.current === null && !getAudio()?.paused) processFrame(getRenderTime())
+    if (!exitOpenRef.current && canJudge()) processFrame(getRenderTime())
     redContactRef.current &= ~(1 << lane)
     const next = new Set(pressedRef.current); next.delete(lane); pressedRef.current = next; setPressed(next); rendererRef.current?.setLanePressed(lane, false)
     let active: ChartNote | undefined
@@ -791,7 +831,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     }
     if (active) { droppedHoldsRef.current.add(active.id); rendererRef.current?.setHoldActive(active.id, false) }
     updateActiveHoldLanes()
-  }, [autoPlay, getAudio, getRenderTime, noteById, processFrame, updateActiveHoldLanes])
+  }, [autoPlay, canJudge, getRenderTime, noteById, processFrame, updateActiveHoldLanes])
 
   const pressTouchLane = useCallback((event: React.PointerEvent<HTMLButtonElement>, lane: number) => {
     if (event.button !== 0) return
@@ -828,7 +868,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     setExitStep('save')
   }, [finishLeaving, getAudio, improvising, updateProgress])
   const openPause = useCallback(() => {
-    if (pauseOpen || settingsOpen || exitOpenRef.current) return
+    if (pauseOpen || settingsOpen || exitOpenRef.current || mediaTailRef.current !== null) return
     pausePlayback()
     for (const lane of pressedRef.current) releaseLane(lane)
     setPauseOpen(true)
@@ -1089,11 +1129,15 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         <Button disabled={saving} onClick={() => void saveRecording(exitStep === 'conflict' ? true : undefined)}>{text((exitStep === 'conflict' && !committedRef.current ? copy.overwrite : copy.confirm).zh, (exitStep === 'conflict' && !committedRef.current ? copy.overwrite : copy.confirm).en)}</Button>
       </DialogFooter>
     </DialogContent></Dialog>
-    <Dialog open={completed && !pauseOpen} onMobileBack={openPause}><DialogContent showCloseButton={false} className="result-dialog" onEscapeKeyDown={(event) => { event.preventDefault(); openPause() }}>
+    <Dialog open={completed && !pauseOpen} onMobileBack={openPause}><DialogContent showCloseButton={false} size="xl" className="result-dialog" onEscapeKeyDown={(event) => { event.preventDefault(); openPause() }}>
       <DialogHeader><span className="eyebrow">PLAY RESULT</span><DialogTitle>{text('演奏完成', 'Chart cleared')}</DialogTitle><DialogDescription>{chart.title} · {chart.artist}</DialogDescription></DialogHeader>
-      <div className="result-grade">{accuracy >= 99 ? 'SS' : accuracy >= 95 ? 'S' : accuracy >= 90 ? 'A' : accuracy >= 80 ? 'B' : 'C'}</div>
-      <div className="result-score"><span>{playHudLabels.score}</span><strong>{score.toString().padStart(8, '0')}</strong><small>{accuracy.toFixed(2)}% {playHudLabels.accuracy}</small></div>
-      <div className="result-judgments"><div><span>PERFECT</span><b>{resultCountsRef.current.Perfect}</b></div><div><span>GOOD</span><b>{resultCountsRef.current.Good}</b></div><div><span>MISS</span><b>{resultCountsRef.current.Miss}</b></div><div><span>MAX COMBO</span><b>{combo}</b></div></div>
+      <div className="result-body" data-scroll-region>
+        <div className="result-summary">
+          <div className="result-grade">{accuracy >= 99 ? 'SS' : accuracy >= 95 ? 'S' : accuracy >= 90 ? 'A' : accuracy >= 80 ? 'B' : 'C'}</div>
+          <div className="result-score"><span>{playHudLabels.score}</span><strong>{score.toString().padStart(8, '0')}</strong><small>{accuracy.toFixed(2)}% {playHudLabels.accuracy}</small></div>
+        </div>
+        {resultRef.current && <ResultCharts run={resultRef.current} />}
+      </div>
       <div className="result-actions"><Button onClick={restart}><RotateCcw />{text('再来一次', 'Retry')}</Button><Button variant="outline" onClick={leave}><ArrowLeft />{text('退出游玩', 'Leave play')}</Button></div>
     </DialogContent></Dialog>
   </div>

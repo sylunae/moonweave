@@ -24,6 +24,32 @@ function createHost() {
 }
 
 describe('frame-rate controller', () => {
+  it.each([60, 120] as const)('maintains %i FPS across display refresh rates', limit => {
+    for (const hz of [144, 60, 120, 165, 240]) {
+      const { host, frame } = createHost()
+      createFrameRateController(host)(limit)
+      let count = 0
+      const render = () => {
+        count++
+        host.requestAnimationFrame(render)
+      }
+      host.requestAnimationFrame(render)
+      for (let tick = 0; tick < hz * 10; tick++) {
+        frame(Math.round(tick * 10000 / hz) / 10)
+      }
+      expect(count, `${hz} Hz over 10 seconds`).toBe(Math.min(limit, hz) * 10)
+    }
+  })
+
+  it('starts a fresh interval after a long pause', () => {
+    const { host, frame } = createHost()
+    createFrameRateController(host)(60)
+    const render = vi.fn(() => { host.requestAnimationFrame(render) })
+    host.requestAnimationFrame(render)
+    for (const time of [0, 1015, 1022, 1029, 1036]) frame(time)
+    expect(render.mock.calls).toEqual([[0], [1015], [1036]])
+  })
+
   it('limits callbacks to the selected rate and keeps them cancellable', () => {
     const { host, frame } = createHost()
     const setLimit = createFrameRateController(host)

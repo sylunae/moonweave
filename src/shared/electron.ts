@@ -13,6 +13,11 @@ export interface SylunaeShellAPI {
 
 import type { Chart } from '../features/chart/types'
 
+export interface CommunityDownload {
+  id: string
+  video: boolean
+}
+
 export interface ChartLibraryItem {
   id: string
   title: string
@@ -73,7 +78,7 @@ export interface MoonweaveAPI {
   removeBackground(id: string): Promise<boolean>
   chooseCover(id: string): Promise<{ coverPath: string; url: string; name: string } | null>
   removeCover(id: string): Promise<boolean>
-  importChart(): Promise<ManagedChart | null>
+  importChart(source?: CommunityDownload): Promise<ManagedChart | null>
   exportChart(payload: { id: string; chart: Chart }): Promise<string | null>
   revealLibrary(): Promise<string>
   audioFileLocation(id: string, reveal: boolean): Promise<string | null>

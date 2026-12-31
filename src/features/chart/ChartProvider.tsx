@@ -5,7 +5,7 @@ import { GameToast } from '@/components/ui/game-controls'
 import { editSnapshot, restoreEdit, type EditSnapshot } from './editHistory'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { migrateLegacyChartPreferences, usePreferences } from '@/app/preferences'
-import type { ChartInfoMedia, ChartLibraryItem } from '@/shared/electron'
+import type { ChartInfoMedia, ChartLibraryItem, CommunityDownload } from '@/shared/electron'
 import { embeddedCoverExtension } from '@/shared/embeddedCover'
 import { PlaybackClock } from '@/features/playtest/PlaybackClock'
 import { deleteWebChart, listWebCharts, readWebChart, writeWebChart } from './webLibrary'
@@ -84,7 +84,7 @@ interface ChartContextValue {
   chooseCover(): Promise<void>
   removeCover(): Promise<void>
   flushActiveChart(): Promise<boolean>
-  importChart(includeMedia?: boolean): Promise<string | null>
+  importChart(includeMedia?: boolean, source?: CommunityDownload): Promise<string | null>
   exportChart(id: string): Promise<boolean>
   inspectAudio(id: string): Promise<string | Blob>
   inspectChart(id: string): Promise<Chart | null>
@@ -471,7 +471,7 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     if (!record) return null
     const newId = createChartId()
     const source = normalizeManagedChart(record.chart)
-    const copy = { ...source, title: source.title + text('（副本）', ' (Copy)'), library: { ...libraryMetadata(source.library), status: 'draft' as const } }
+    const copy = { ...source, title: source.title + text('（副本）', ' (Copy)'), library: { ...libraryMetadata(source.library), communityId: undefined, status: 'draft' as const } }
     const url = record.cover ? URL.createObjectURL(record.cover) : ''
     if (!await persistSnapshot(newId, copy, { audio: record.audio, background: record.background, cover: record.cover, coverUrl: url })) {
       if (url) URL.revokeObjectURL(url)
@@ -635,11 +635,11 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     return true
   }, [flushActiveChart, readChartForExport, showToast])
 
-  const importChart = useCallback(async (includeMedia = false) => {
+  const importChart = useCallback(async (includeMedia = false, source?: CommunityDownload) => {
     try {
       if (window.moonweave) {
         if (activeIdRef.current && !await flushActiveChart()) return null
-        const record = await window.moonweave.importChart()
+        const record = await window.moonweave.importChart(source)
         if (!record) return null
         migrateLegacyPreferences(record.chart)
         const loaded = normalizeManagedChart(record.chart)
@@ -647,13 +647,15 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
         updateSummary(webSummary(record.id, loaded, record.updatedAt, record.coverUrl), false); showToast(text('谱面资源已导入内部谱面库', 'Chart resources imported into the local library'))
         return record.id
       }
-      const files = await chooseLocalFiles(includeMedia
+      const files = source ? [] : await chooseLocalFiles(includeMedia
         ? 'application/json,.json,audio/*,.flac,.m4a,image/png,image/jpeg,image/webp,image/avif,video/mp4,video/webm'
         : `${chartPackageAccept},application/json,.json`, includeMedia)
-      if (!files.length || (activeIdRef.current && !await flushActiveChart())) return null
+      if ((!source && !files.length) || (activeIdRef.current && !await flushActiveChart())) return null
       const packageFile = files.find(file => isChartPackageFile(file.name))
-      if (packageFile) {
-        const packaged = await readChartPackage(new Uint8Array(await packageFile.arrayBuffer()))
+      if (source || packageFile) {
+        const packaged = source
+          ? await (await import('../community/loadRelease')).loadRelease(source.id, source.video)
+          : await readChartPackage(new Uint8Array(await packageFile!.arrayBuffer()))
         const loaded = normalizeManagedChart(packaged.chart)
         const audio = packaged.assets.audio ? packagedAssetBlob(packaged.assets.audio) : undefined
         const background = packaged.assets.background ? packagedAssetBlob(packaged.assets.background) : undefined

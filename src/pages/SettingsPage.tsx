@@ -1,3 +1,4 @@
+import { OffsetSettings } from '@/features/playtest/OffsetSettings'
 import { HitVolumeSlider } from '@/features/playtest/HitVolumeSlider'
 import { HitSound } from '@/features/playtest/hitSound'
 import { Volume2, ArrowLeft, Gamepad2, Gauge, Languages, Laptop, Moon, Palette, RotateCcw, Sun, Timer } from 'lucide-react'
@@ -189,6 +190,7 @@ export default function SettingsPage({ onBackToPlay }: { onBackToPlay?: () => vo
         <section className="settings-pane setting-row"><div><strong>{text('减少动态效果', 'Reduce motion')}</strong><p>{text('关闭非必要动效，仍保留必要的状态反馈。', 'Disable nonessential animation while preserving useful state feedback.')}</p></div><Switch checked={preferences.reduceMotion} onCheckedChange={(checked) => setPreferences((current) => ({ ...current, reduceMotion: checked }))} aria-label={text('减少动态效果', 'Reduce motion')} /></section>
       </SettingsModule>
       <SettingsModule id="play">
+        <OffsetSettings />
         <HitSoundSettings />
         <section className="settings-pane">
           <div className="settings-title"><span><Gamepad2 size={18} /></span><div><h3>{text('按键设置', 'Key bindings')}</h3><p>{text('设置四条轨道在试玩时使用的按键。', 'Choose the keys used for the four lanes during playtesting.')}</p></div></div>

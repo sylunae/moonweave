@@ -5,7 +5,7 @@ import { DEFAULT_CHART } from '@/features/chart/types'
 import PlaytestPage from '@/pages/PlaytestPage'
 
 const state = vi.hoisted(() => ({
-  editor: {} as Record<string, unknown>, session: null as Record<string, unknown> | null, playtestRate: 1,
+  editor: {} as Record<string, unknown>, session: null as Record<string, unknown> | null, playtestRate: 1, playOffsetMs: 0,
   reset: vi.fn(), hideNote: vi.fn(), readEncodedAudio: vi.fn(), laneTilt: 0, renderTime: (): number => 0, beforeDraw: (_time: number, _timestamp: number) => {}, reduceMotion: false,
 }))
 vi.mock('@/features/chart/ChartProvider', () => ({ useChart: () => state.editor }))
@@ -18,7 +18,7 @@ vi.mock('@/app/preferences', () => ({ usePreferences: () => ({
     expect(next.playbackRate).toBe(0.5)
     state.playtestRate = next.playtestPlaybackRate
   },
-  preferences: { hitSoundVolume: 100,
+  preferences: { hitSoundVolume: 100, playOffsetMs: state.playOffsetMs,
   reduceMotion: state.reduceMotion, autoTrackMode: false, trackMode: state.laneTilt > 0 ? 'tilted' : 'vertical',
   playbackRate: 0.5, playtestPlaybackRate: state.playtestRate, timingWindow: 'normal', laneTilt: state.laneTilt, noteScrollSpeed: 7, playKeys: ['d', 'f', 'j', 'k'],
 } }) }))
@@ -39,6 +39,7 @@ beforeEach(() => {
   frames = new Map()
   state.session = null
   state.reduceMotion = false
+  state.playOffsetMs = 0
   state.playtestRate = 1
   state.laneTilt = 0
   state.reset.mockClear(); state.hideNote.mockClear()
@@ -353,4 +354,52 @@ it('pauses for settings, blocks play shortcuts, and preserves the run when the v
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: /继续/ })) })
   expect(play).toHaveBeenCalledOnce()
   expect(audio.currentTime).toBe(26)
+})
+
+it.each([200, -100])('shifts notes and judgments by %i ms without touching chart or playback position', async offset => {
+  state.playOffsetMs = offset
+  const chart = { ...DEFAULT_CHART, offset: 150, duration: 60000, notes: [{ id: 'beat', kind: 'note', lane: 0, time: 26150 }] }
+  state.editor.chart = chart
+  Object.defineProperty(audio, 'paused', { value: false })
+  render(<PlaytestPage fromEditor />)
+  fireEvent.keyDown(window, { code: 'Space' })
+  await act(async () => { [...frames.values()].forEach(callback => callback(1100)) })
+  audio.currentTime = (26150 + offset) / 1000
+  expect(state.renderTime()).toBeCloseTo(26150)
+  fireEvent.keyDown(window, { code: 'KeyD', key: 'd' })
+  expect(state.hideNote).toHaveBeenCalledWith('beat')
+  expect(document.querySelector('.playtest-judgment')?.textContent?.toLowerCase()).toContain('perfect')
+  expect(chart.offset).toBe(150)
+  expect(chart.notes[0].time).toBe(26150)
+  expect(audio.currentTime).toBeCloseTo((26150 + offset) / 1000)
+})
+
+it('accepts a negative-offset opening note during the approach before audio starts', async () => {
+  state.playOffsetMs = -200
+  state.editor.currentTime = 0
+  state.editor.chart = { ...DEFAULT_CHART, duration: 60000, notes: [{ id: 'first', kind: 'note', lane: 0, time: 0 }] }
+  render(<PlaytestPage />)
+  fireEvent.keyDown(window, { code: 'Space' })
+  await act(async () => { [...frames.values()].forEach(callback => callback(800)) })
+  expect(audio.play).not.toHaveBeenCalled()
+  expect(state.renderTime()).toBe(0)
+  fireEvent.keyDown(window, { code: 'KeyD', key: 'd' })
+  expect(state.hideNote).toHaveBeenCalledWith('first')
+})
+
+it('keeps the final note playable after native playback ends for a positive offset', async () => {
+  state.playOffsetMs = 200
+  state.editor.chart = { ...DEFAULT_CHART, duration: 60000, notes: [{ id: 'last', kind: 'note', lane: 0, time: 59950 }] }
+  render(<PlaytestPage />)
+  fireEvent.keyDown(window, { code: 'Space' })
+  await act(async () => { [...frames.values()].forEach(callback => callback(1100)) })
+  audio.currentTime = 60
+  Object.defineProperty(audio, 'ended', { value: true })
+  fireEvent.ended(audio)
+  expect(state.renderTime()).toBe(59800)
+  vi.mocked(performance.now).mockReturnValue(150)
+  expect(state.renderTime()).toBe(59950)
+  fireEvent.keyDown(window, { code: 'KeyD', key: 'd' })
+  expect(state.hideNote).toHaveBeenCalledWith('last')
+  expect(document.querySelector('.playtest-judgment')?.textContent?.toLowerCase()).toContain('perfect')
 })

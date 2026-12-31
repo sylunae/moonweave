@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { OfficialPlaySession } from './types'
 
 interface PlatformContextValue {
@@ -11,6 +11,9 @@ const PlatformContext = createContext<PlatformContextValue | null>(null)
 
 export function PlatformProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<OfficialPlaySession | null>(null)
+  useEffect(() => () => {
+    if (session?.returnRoute === 'community') URL.revokeObjectURL(session.audioUrl)
+  }, [session])
   const startOfficialPlay = useCallback((nextSession: OfficialPlaySession) => setSession(nextSession), [])
   const leavePlay = useCallback(() => setSession(null), [])
   const value = useMemo(() => ({ session, startOfficialPlay, leavePlay }), [leavePlay, session, startOfficialPlay])

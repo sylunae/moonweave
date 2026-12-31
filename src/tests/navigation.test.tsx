@@ -6,7 +6,7 @@ import App from '@/App'
 import { PreferencesProvider } from '@/app/preferences'
 import { appConfig, isRouteId } from '@/config/app'
 
-vi.mock('@/features/chart/ChartProvider', () => ({ ChartProvider: ({ children }: { children: ReactNode }) => children }))
+vi.mock('@/features/chart/ChartProvider', () => ({ useChart: () => ({ charts: [], libraryReady: true }), ChartProvider: ({ children }: { children: ReactNode }) => children }))
 vi.mock('@/pages/ChartManagementPage', () => ({ default: () => <h1>Chart library</h1> }))
 vi.mock('@/pages/PlaytestPage', () => ({
   default: function Playtest({ onSettings }: { onSettings: () => void }) {
@@ -20,7 +20,7 @@ beforeEach(() => {
   vi.stubGlobal('Audio', class { play = async () => {} })
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
-  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ language: 'zh' }), setItem: vi.fn() })
+  vi.stubGlobal('localStorage', { getItem: (key: string) => key === 'moonweave.community-upload-notice' ? '1' : JSON.stringify({ language: 'zh' }), setItem: vi.fn() })
 })
 
 afterEach(() => {
@@ -82,11 +82,34 @@ describe('application navigation', () => {
     expect(modules.getByRole('button', { name: '关于', current: 'location' })).toBeTruthy()
   })
 
+  it('shows the upload notice once after early access on a direct community visit', async () => {
+    const values = new Map<string, string>()
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => key === 'moonweave.community-upload-notice' ? values.get(key) ?? null : JSON.stringify({ language: 'zh' }),
+      setItem: (key: string, value: string) => values.set(key, value),
+    })
+    window.history.replaceState(null, '', '/?page=community')
+    const app = render(<PreferencesProvider><App showEarlyAccessNotice /></PreferencesProvider>)
+    expect(screen.queryByText('社区谱面上传')).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: '开始使用' }))
+    const notice = await screen.findByRole('dialog', { name: '社区谱面上传' })
+    expect(notice.textContent).toContain('暂不支持用户上传自定义谱面')
+    fireEvent.click(within(notice).getByRole('button', { name: '知道了' }))
+    app.unmount()
+    renderApp()
+    expect(await screen.findByRole('region', { name: '社区' })).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('navigates, searches and switches expanded community covers', async () => {
     window.history.replaceState(null, '', '/?page=community')
     renderApp()
     const community = within(await screen.findByRole('region', { name: '社区' }))
     expect(community.getByText('上传谱面').closest('button')!.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(community.getByText('414 PER SPEED'))
+    expect(community.getByText('游玩')).toBeTruthy()
+    expect(community.getByText(/下载 · 4.7 MB/)).toBeTruthy()
+    fireEvent.click(community.getByText('示例数据'))
     const cover = community.getByText('12 版').closest('button')!
     expect(cover.getAttribute('aria-expanded')).toBe('false')
     fireEvent.keyDown(window, { key: '/' })

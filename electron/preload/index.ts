@@ -50,7 +50,7 @@ contextBridge.exposeInMainWorld('moonweave', Object.freeze({
   removeBackground: (id: string) => ipcRenderer.invoke('library:remove-background', id),
   chooseCover: (id: string) => ipcRenderer.invoke('library:choose-cover', id),
   removeCover: (id: string) => ipcRenderer.invoke('library:remove-cover', id),
-  importChart: () => ipcRenderer.invoke('library:import'),
+  importChart: (source?: import('../../src/shared/electron').CommunityDownload) => ipcRenderer.invoke('library:import', source),
   exportChart: (payload: unknown) => ipcRenderer.invoke('library:export', payload),
   revealLibrary: () => ipcRenderer.invoke('library:reveal'),
   audioFileLocation: (id: string, reveal: boolean) => ipcRenderer.invoke('library:audio-location', id, reveal),

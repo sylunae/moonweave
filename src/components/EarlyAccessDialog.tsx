@@ -10,12 +10,15 @@ const languages = [
   { value: 'en', label: 'English', lang: 'en' },
 ] as const
 
-export function EarlyAccessDialog() {
+export function EarlyAccessDialog({ onDismiss }: { onDismiss?: () => void }) {
   const [open, setOpen] = useState(true)
   const { language } = useI18n()
   const { setPreferences } = usePreferences()
 
-  return <Dialog open={open} onOpenChange={setOpen}>
+  return <Dialog open={open} onOpenChange={next => {
+    setOpen(next)
+    if (!next) onDismiss?.()
+  }}>
     <DialogContent
       className="early-access-dialog flex flex-col overflow-y-auto"
       data-scroll-region

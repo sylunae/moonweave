@@ -11,6 +11,7 @@ export const hitSoundIds = ['A', 'B', 'E', 'G'] as const
 export type HitSoundId = typeof hitSoundIds[number]
 
 export interface Preferences {
+  playOffsetMs: number
   hitSoundVolume: number
   hitSound: HitSoundId
   schemaVersion: 0 | 1
@@ -51,6 +52,7 @@ export const defaultPreferences: Preferences = {
   sidebarWidth: 252,
   sidebarCollapsed: false,
   reduceMotion: false,
+  playOffsetMs: 0,
   hitSoundVolume: defaultHitVolume,
   hitSound: 'A',
   playKeys: ['D', 'F', 'J', 'K'],
@@ -112,6 +114,8 @@ export function normalizePreferences(input: unknown): Preferences {
     sidebarWidth,
     sidebarCollapsed: Boolean(value.sidebarCollapsed),
     reduceMotion: Boolean(value.reduceMotion),
+    playOffsetMs: typeof value.playOffsetMs === 'number' && Number.isFinite(value.playOffsetMs)
+      ? Math.round(Math.max(-500, Math.min(500, value.playOffsetMs))) : 0,
     hitSoundVolume: normalizeHitVolume(value.hitSoundVolume),
     hitSound: hitSoundIds.find(id => id === value.hitSound) ?? defaultPreferences.hitSound,
     playKeys,

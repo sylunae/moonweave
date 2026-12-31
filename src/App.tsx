@@ -50,6 +50,7 @@ function DismissBootSplash() {
 }
 
 export default function App({ showEarlyAccessNotice }: { showEarlyAccessNotice: boolean }) {
+  const [earlyAccessOpen, setEarlyAccessOpen] = useState(showEarlyAccessNotice)
   const [{ route, settingsFromPlay, playFromEditor }, setLocation] = useState(() => ({
     route: initialRoute(), settingsFromPlay: false, playFromEditor: false,
   }))
@@ -97,11 +98,11 @@ export default function App({ showEarlyAccessNotice }: { showEarlyAccessNotice: 
       </main>}
       {route !== 'playtest' && <main className={`content-shell route-${route}`} key={route}>
         <Suspense fallback={<PageLoader />}>
-          {Page ? <Page /> : <SettingsPage onBackToPlay={settingsFromPlay ? () => navigate('playtest') : undefined} />}
+          {Page ? <Page allowCommunityNotice={!earlyAccessOpen} /> : <SettingsPage onBackToPlay={settingsFromPlay ? () => navigate('playtest') : undefined} />}
           <DismissBootSplash />
         </Suspense>
       </main>}
-      {showEarlyAccessNotice && <EarlyAccessDialog />}
+      {showEarlyAccessNotice && <EarlyAccessDialog onDismiss={() => setEarlyAccessOpen(false)} />}
     </div>
   </PlatformProvider></ChartProvider></AppMusic></TooltipProvider>
 }

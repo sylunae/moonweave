@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import releases from '../../src/shared/community.json'
 import { libraryMetadata } from '../../src/features/chart/libraryMetadata'
 import { totalNotes } from '../../src/features/chart/chartTracks'
 import { app, BrowserWindow, dialog, ipcMain, protocol, shell } from 'electron'
@@ -352,7 +353,7 @@ function registerIpc(): void {
         chart[key] = name
       }
       chart.title = String(chart.title ?? '') + ' (Copy)'
-      chart.library = { ...libraryMetadata(chart.library), status: 'draft' }
+      chart.library = { ...libraryMetadata(chart.library), communityId: undefined, status: 'draft' }
       const saved = writeStoredChart(id, chart)
       return summaryOf(saved, saved.chart)
     } catch (error) {
@@ -407,15 +408,27 @@ function registerIpc(): void {
     if (!validId(id)) return false
     removeManagedCover(id); return true
   })
-  ipcMain.handle('library:import', async (event) => {
+  ipcMain.handle('library:import', async (event, source?: unknown) => {
     const owner = BrowserWindow.fromWebContents(event.sender)
     if (!owner) return null
-    const result = await dialog.showOpenDialog(owner, { properties: ['openFile'], filters: [{ name: 'Moonweave Chart Package', extensions: chartPackageExtensions }, { name: 'Legacy Moonweave Chart', extensions: ['json'] }] })
-    if (result.canceled) return null
-    const sourceFile = result.filePaths[0]
+    let sourceFile: string
+    let videoFile: string | undefined
+    if (source !== undefined) {
+      if (!source || typeof source !== 'object' || !('id' in source) || !('video' in source) || typeof source.video !== 'boolean') throw new Error('Invalid community request')
+      const release = releases.find(item => item.id === source.id)
+      if (!release || (source.video && !release.videoBytes)) throw new Error('Unknown community release')
+      const directory = app.isPackaged ? fileURLToPath(new URL('../renderer/community', import.meta.url)) : path.join(app.getAppPath(), 'public', 'community')
+      sourceFile = path.join(directory, release.id + '.mwchart')
+      if (source.video) videoFile = path.join(directory, release.id + '.mp4')
+    } else {
+      const result = await dialog.showOpenDialog(owner, { properties: ['openFile'], filters: [{ name: 'Moonweave Chart Package', extensions: chartPackageExtensions }, { name: 'Legacy Moonweave Chart', extensions: ['json'] }] })
+      if (result.canceled) return null
+      sourceFile = result.filePaths[0]
+    }
     const id = crypto.randomUUID()
     if (isChartPackageFile(sourceFile)) {
       const packaged = await readChartPackage(readFileSync(sourceFile))
+      if (videoFile) packaged.assets.background = { name: path.basename(videoFile), data: readFileSync(videoFile) }
       const chart = packaged.chart
       if (packaged.assets.audio) {
         chart.audioPath = storeAudioBytes(id, packaged.assets.audio.name, packaged.assets.audio.data)

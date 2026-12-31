@@ -9,7 +9,7 @@ export function createFrameRateController(host: AnimationFrameHost) {
   let limit: FrameRateLimit = 'unlimited'
   let nextHandle = -1
   let scheduledHandle: number | null = null
-  let lastFrameTime: number | null = null
+  let nextFrameTime: number | null = null
   let installed = false
 
   const schedule = () => {
@@ -21,12 +21,16 @@ export function createFrameRateController(host: AnimationFrameHost) {
   const runFrame: FrameRequestCallback = (timestamp) => {
     scheduledHandle = null
     const interval = limit === 'unlimited' ? 0 : 1000 / limit
-    if (lastFrameTime !== null && timestamp - lastFrameTime < interval) {
+    // Allow for browser timestamps rounded to tenths of a millisecond.
+    if (nextFrameTime !== null && timestamp + 0.1 < nextFrameTime) {
       schedule()
       return
     }
 
-    lastFrameTime = timestamp
+    // Carry refresh delay forward, but discard missed frames after a stall.
+    nextFrameTime = nextFrameTime === null || timestamp - nextFrameTime >= interval
+      ? timestamp + interval
+      : nextFrameTime + interval
     const callbacks = [...pending.entries()]
     try {
       for (const [handle, callback] of callbacks) {
@@ -52,7 +56,7 @@ export function createFrameRateController(host: AnimationFrameHost) {
 
   return (nextLimit: FrameRateLimit) => {
     limit = nextLimit
-    lastFrameTime = null
+    nextFrameTime = null
     if (!installed && nextLimit !== 'unlimited') {
       host.requestAnimationFrame = requestAnimationFrame
       host.cancelAnimationFrame = cancelAnimationFrame

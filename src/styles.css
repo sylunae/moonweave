@@ -1093,7 +1093,71 @@ body:has(.has-app-titlebar) .editor-sheet { top: var(--titlebar-height); }
 
 
 /* Playtest result and formal-play presentation */
-.result-dialog { text-align:center;overflow:hidden; }.result-dialog::before { content:'';position:absolute;inset:0;background:radial-gradient(circle at 50% 25%,color-mix(in srgb,var(--brand) 22%,transparent),transparent 45%);pointer-events:none; }.result-dialog [data-slot='dialog-header'] { z-index:1;align-items:center; }.result-grade { z-index:1;margin:4px auto -8px;color:var(--brand);font:700 72px var(--font-sans);line-height:1;text-shadow:0 0 28px color-mix(in srgb,var(--brand) 42%,transparent); }.result-score { z-index:1;padding:14px;border-block:1px solid var(--line); }.result-score span,.result-score strong,.result-score small { display:block; }.result-score span { color:var(--faint);font:700 8px var(--font-sans);letter-spacing:.16em; }.result-score strong { margin:5px 0;font:800 30px Consolas,monospace;font-variant-numeric:tabular-nums; }.result-score small { color:var(--brand);font:700 9px var(--font-sans); }.result-judgments { z-index:1;display:grid;grid-template-columns:repeat(4,1fr); }.result-judgments>div { padding:10px 5px;border-left:1px solid var(--line); }.result-judgments>div:first-child { border-left:0; }.result-judgments span,.result-judgments b { display:block; }.result-judgments span { color:var(--faint);font:700 7px var(--font-sans); }.result-judgments b { margin-top:5px;font:700 14px Consolas,monospace; }.result-actions { z-index:1;display:grid;grid-template-columns:1fr 1fr;gap:8px; }
+.result-dialog {
+  --result-inset: 0px;
+  top: calc(50% + var(--result-inset) / 2);
+  max-height: calc(100dvh - var(--result-inset) - 2rem);
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  background-image: radial-gradient(ellipse at 30% 0%, color-mix(in srgb, var(--brand) 15%, transparent), transparent 58%);
+}
+body:has(.has-app-titlebar) .result-dialog { --result-inset: var(--titlebar-height); }
+.result-dialog [data-slot='dialog-header'] { align-items: center; gap: 4px; }
+.result-dialog [data-slot='dialog-description'] { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.result-dialog .eyebrow { font-size: 12px; letter-spacing: .18em; }
+.result-body { overflow: auto; min-height: 0; }
+.result-summary, .result-judgments, .result-charts, .result-actions { display: flex; justify-content: center; }
+.result-summary { align-items: center; gap: 24px; }
+.result-grade { font: 800 clamp(48px, 9vw, 76px)/1 var(--font-sans); color: var(--accent-deep); text-shadow: 0 0 28px color-mix(in srgb, var(--brand) 35%, transparent); }
+.result-score { text-align: left; }
+.result-score span, .result-score small, .result-judgments span { display: block; color: var(--muted-text); font-size: 12px; font-weight: 700; }
+.result-score strong { font: 800 clamp(26px, 6vw, 38px)/1.1 Consolas, monospace; }
+.result-score small { color: var(--accent-deep); }
+.result-judgments { margin: 16px 0; padding: 10px 0; background: var(--surface-2); border-radius: var(--radius); }
+.result-judgments > div { flex: 1; }
+.result-judgments b { font-size: 18px; }
+.result-charts { gap: 24px; padding: 0 8px 6px; }
+.result-plot { flex: 1; min-width: 0; }
+.result-plot:first-child { flex: 1.25; }
+.result-plot h3, .result-axis { display: flex; align-items: center; justify-content: space-between; gap: 4px; flex-wrap: wrap; }
+.result-plot h3 { margin: 0 0 16px; font-size: 14px; }
+.result-plot h3 span, .result-axis, .result-scale { font-size: 12px; color: var(--muted-text); }
+.result-axis { margin-top: 12px; }
+.result-axis strong { color: var(--text); }
+.result-timeline, .result-bars { display: flex; height: clamp(76px, 15dvh, 136px); }
+.result-scale { display: flex; flex-direction: column; justify-content: space-between; margin: -9px 10px -9px 0; text-align: right; }
+.result-line { position: relative; flex: 1; color: var(--accent-deep); }
+.result-line svg, .result-line input { position: absolute; inset: 0; width: 100%; height: 100%; }
+.result-line input { margin: 0; opacity: 0; cursor: crosshair; touch-action: pan-y; }
+.result-line:has(:focus-visible) { outline: 2px solid var(--brand); outline-offset: 4px; }
+.result-line i { position: absolute; width: 5px; height: 5px; translate: -50% -50%; background: currentColor; border-radius: 50%; }
+.result-line i[data-miss=true] { background: var(--danger); width: 8px; height: 8px; }
+.result-line b { position: absolute; inset-block: 0; border-left: 1px dashed var(--muted-text); }
+.result-bars { align-items: end; gap: 3px; border-bottom: 1px solid var(--line); background: linear-gradient(90deg, transparent calc(50% - .5px), var(--line) 50%, transparent calc(50% + .5px)); }
+.result-bars i { flex: 1; background: currentColor; border-radius: 3px 3px 0 0; transform-origin: bottom; }
+.result-fast { color: var(--accent-deep); }
+.result-slow { color: var(--warning); }
+.result-actions { gap: 10px; }
+@media (max-width: 760px) {
+  .result-charts { flex-direction: column; }
+  .result-plot, .result-plot:first-child { flex: none; }
+  .result-dialog { gap: 10px; padding: 12px; }
+  .result-timeline, .result-bars { height: 78px; }
+  .result-judgments { margin: 12px 0; flex-wrap: wrap; }
+  .result-judgments > div { flex-basis: 72px; }
+  .result-actions { flex-wrap: wrap; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduce-motion=true]) .result-summary { animation: result-enter .4s ease-out both; }
+  :root:not([data-reduce-motion=true]) .result-judgments { animation: result-enter .35s .12s ease-out both; }
+  :root:not([data-reduce-motion=true]) .result-line svg { animation: result-trace .7s .2s ease-out both; }
+  :root:not([data-reduce-motion=true]) .result-bars i { animation: result-rise .5s .32s ease-out both; }
+}
+@keyframes result-enter { from { opacity: 0; transform: translateY(8px); } }
+@keyframes result-trace { from { clip-path: inset(-5px 100% -5px 0); } to { clip-path: inset(-5px 0); } }
+@keyframes result-rise { from { transform: scaleY(0); } }
 .official-play .content-shell.route-playtest, .improvisation-play .content-shell.route-playtest { border-radius: 0; box-shadow: none; }
 /* Chart selection stage */
 .game-page-toolbar, .library-tools, .record-heading, .library-keys, .record-actions, .record-stats, .library-track-controls { display: flex; align-items: center; }

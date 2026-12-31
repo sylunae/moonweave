@@ -71,6 +71,14 @@ export const hitSoundCopy = {
   },
 } as const
 
+export const offsetCopy = {
+  title: { zh: '游玩偏移', en: 'Play offset' },
+  hint: { zh: '正值让音符和判定更晚，负值让它们更早。仅影响游玩。', en: 'Positive values delay notes and judgments. Negative values advance them. Only applies during play.' },
+  calibrate: { zh: '节奏校准', en: 'Calibrate timing' },
+  guide: { zh: '先听一次重拍，再跟着重拍按空格、轨道键或点按判定线。稳定后自动保存。', en: 'Listen to one accent, then tap the line or press Space or a lane key on each loud beat. Consistent results save automatically.' },
+  unstable: { zh: '有效击打不足或偏差过大，已保留原偏移。请跟随重拍重试。', en: 'Offset unchanged. Try again on the accented beats.' },
+} as const
+
 export const playSettingsCopy = {
   autoTrackMode: { zh: '自动切换轨道', en: 'Automatic track layout' },
   autoTrackHint: { zh: '手机横屏时使用倾斜轨道，其他情况使用垂直轨道。', en: 'Use a tilted track on phones in landscape and a vertical track otherwise.' },
@@ -269,6 +277,13 @@ export function isRouteId(value: string): value is RouteId {
 }
 
 export const playHudLabels = { combo: 'COMBO', score: 'SCORE', accuracy: 'ACCURACY' } as const
+export const resultCopy = {
+  accuracy: { zh: '分段准确率', en: 'Accuracy over time' },
+  timing: { zh: '按键偏差', en: 'Hit timing' },
+  average: { zh: '平均', en: 'Mean' },
+  empty: { zh: '暂无命中', en: 'No hits' },
+  rest: { zh: '无判定', en: 'No judgments' },
+} as const
 export const timingLabels = { Early: 'FAST', Late: 'SLOW' } as const
 
 export const playPauseCopy = {
@@ -353,6 +368,9 @@ export const notePropertiesCopy = {
   invalidNumber: ['请输入范围内的数字。', 'Enter a number within the allowed range.'],
 } as const
 export const communityCopy = {
+  noticeTitle: { zh: '社区谱面上传', en: 'Community chart uploads' },
+  noticeBody: { zh: '社区暂不支持用户上传自定义谱面。你可以下载或直接游玩现有谱面。', en: 'Custom chart uploads are not available yet. You can download existing charts or play them directly.' },
+  dismissNotice: { zh: '知道了', en: 'Got it' },
   demo: { zh: '示例数据', en: 'Sample data' },
   upload: { zh: '上传谱面', en: 'Upload chart' },
   download: { zh: '下载', en: 'Download' },

@@ -4,15 +4,43 @@ import { useI18n } from '@/app/i18n'
 import { AppScreen } from '@/components/layout/AppScreen'
 import { ClickParticles, GameButton, GameSearch, GameTabs, GameToolbar } from '@/components/ui/game-controls'
 import { GameSelect } from '@/components/ui/game-select'
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { useMobileBack } from '@/app/mobileBack'
 import { useSound } from '@/app/sound'
 import { LibraryAtmosphere } from '@/features/chart/LibraryAtmosphere'
 import { appConfig, communityCopy as copy } from '@/config/app'
 import { filterSongs } from '@/features/community/catalog'
+import { useChart } from '@/features/chart/ChartProvider'
 import { SongVersions } from '@/features/community/SongVersions'
 import './community.css'
 
-export default function CommunityPage() {
+const noticeKey = 'moonweave.community-upload-notice'
+let dismissedThisSession = false
+
+function CommunityNotice() {
+  const { language } = useI18n()
+  const [open, setOpen] = useState(() => {
+    if (dismissedThisSession) return false
+    try { return localStorage.getItem(noticeKey) !== '1' } catch { return true }
+  })
+  return <Dialog open={open} onOpenChange={next => {
+    setOpen(next)
+    if (next) return
+    try { localStorage.setItem(noticeKey, '1') } catch { dismissedThisSession = true }
+  }}>
+    <DialogContent showCloseButton={false}>
+      <DialogHeader>
+        <DialogTitle>{copy.noticeTitle[language]}</DialogTitle>
+        <DialogDescription>{copy.noticeBody[language]}</DialogDescription>
+      </DialogHeader>
+      <DialogFooter>
+        <DialogClose asChild><GameButton className="primary">{copy.dismissNotice[language]}</GameButton></DialogClose>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>
+}
+
+export default function CommunityPage({ allowCommunityNotice = true }: { allowCommunityNotice?: boolean }) {
   const { language, locale, text } = useI18n()
   const title = appConfig.navigation.community.label[language]
   const [query, setQuery] = useState('')
@@ -21,11 +49,14 @@ export default function CommunityPage() {
   const [expanded, setExpanded] = useState('')
   const [review, setReview] = useState('all')
   const [limit, setLimit] = useState(36)
+  const [demo, setDemo] = useState(false)
+  const { charts } = useChart()
+  const installed = useMemo(() => demo ? undefined : new Set(charts.flatMap(c => c.library.communityId ? [c.library.communityId] : [])), [charts, demo])
   const deferredQuery = useDeferredValue(query)
   const results = useMemo(() => ({
-    browse: filterSongs(deferredQuery, range, false, review),
-    saved: filterSongs(deferredQuery, range, true, review),
-  }), [deferredQuery, range, review])
+    browse: filterSongs(deferredQuery, range, false, review, installed),
+    saved: filterSongs(deferredQuery, range, true, review, installed),
+  }), [deferredQuery, range, review, installed])
   const songs = tab === 'saved' ? results.saved : results.browse
   const visible = songs.slice(0, limit)
   const active = visible.find(song => song.id === expanded)
@@ -85,8 +116,11 @@ export default function CommunityPage() {
   return <AppScreen className="game-catalog community" aria-label={title}
     style={{ '--beat': `${60 / (active?.versions[0].bpm ?? 120)}s` } as CSSProperties}>
     <LibraryAtmosphere />
+    {allowCommunityNotice && <CommunityNotice />}
     <GameToolbar title={title} count={songs.length} actions={<>
-      <small className="community-demo">{copy.demo[language]}</small>
+      <GameButton aria-pressed={demo} onClick={() => { setDemo(!demo); reset(); setExpanded('') }}>
+        {demo ? text('返回社区', 'Community') : copy.demo[language]}
+      </GameButton>
       <GameButton className="primary" disabled><Upload />{copy.upload[language]}</GameButton>
     </>}>
       <GameSearch ref={search} value={query} placeholder={copy.search[language]}
@@ -112,7 +146,7 @@ export default function CommunityPage() {
             <button className="community-song" aria-expanded={open} aria-controls={open ? 'community-versions' : undefined}
               style={{ animationDelay: `${Math.min(index, 7) * 45}ms` }}
               onClick={() => { setExpanded(open ? '' : song.id); sound.play('tick') }}>
-              <img src={`./assets/images/${encodeURIComponent(song.cover)}`} alt="" loading="lazy" />
+              <img src={`./${demo ? 'assets/images' : 'community'}/${encodeURIComponent(song.cover)}`} alt="" loading="lazy" />
               <span className="community-counts">
                 {song.stable > 0 && <span title={copy.stable[language]}>Stable {song.stable}</span>}
                 {song.alpha > 0 && <span title={copy.alpha[language]}>Alpha {song.alpha}</span>}
@@ -121,14 +155,14 @@ export default function CommunityPage() {
               <span className="community-artist">{song.artist}</span>
               {single && <span className="community-source">{single.uploader && `${single.uploader} · `}{single.bpm} BPM · {single.duration}</span>}
               <span className="community-levels">
-                <b>Lv.{song.min}{song.min !== song.max && `–${song.max}`}</b>
+                <b>{song.min ? `Lv.${song.min}${song.min === song.max ? '' : '–' + song.max}` : text('未定级', 'Unrated')}</b>
                 <span>{!single
                   ? text(`${song.versions.length} 版`, `${song.versions.length} mixes`)
                   : (single?.uploader ? single.name : copy.original[language])}</span>
                 <ChevronDown size={18} aria-hidden />
               </span>
             </button>
-            {open && <SongVersions song={song} />}
+            {open && <SongVersions song={song} demo={demo} />}
           </Fragment>
         })}
         {songs.length > limit && <GameButton className="community-more" onClick={() => setLimit(limit + 36)}>
