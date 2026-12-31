@@ -5,6 +5,8 @@ export const TOUCH_LANE_START_Y = 0.56
 export const PLAYTEST_HORIZON_MS = 1_400
 const VERTICAL_TRACK_HALF_WIDTH = 0.62
 const TILTED_TRACK_HALF_WIDTH = 0.86
+// Limit the combined width of all four lanes at the judgment plane (CSS pixels).
+const TILTED_TRACK_MAX_WIDTH = 1080
 const PORTRAIT_TRACK_MAX_WIDTH = 480
 export type PlaytestTrackLayout = 'tilted' | 'portrait' | 'compact'
 
@@ -15,6 +17,22 @@ export function resolvePlaytestTrackLayout(portrait: boolean, phone: boolean, mo
 
 export function normalizeLaneTilt(laneTilt: number) {
   return Math.min(1, Math.max(0, laneTilt / MAX_LANE_TILT))
+}
+
+export const NOTE_LANE_FILL = .86
+
+// CSS pixels at the judgment plane, independent of DPR and render scale.
+export function noteHeadHeight(laneWidth: number, viewportHeight: number) {
+  return Math.min(48, viewportHeight * .07, Math.max(10, laneWidth * NOTE_LANE_FILL * .27))
+}
+
+export function judgmentGrid(width: number, height: number, halfWidth: number, laneTilt: number) {
+  const halfHeight = noteHeadHeight(width * halfWidth / 4, height) / 2
+  const edge = (side: number) => {
+    const y = JUDGMENT_LINE_Y + side * halfHeight / height
+    return [0, 1, 2, 3, 4].map(i => getPlaytestLanePositionPercent(i, laneTilt, y, halfWidth) * width / 100)
+  }
+  return { top: edge(-1), bottom: edge(1), height: halfHeight * 2 }
 }
 
 function judgmentLineSpeedScale(normalizedTilt: number) {
@@ -55,7 +73,7 @@ export function getPlaytestViewportGeometry(
   if (layout === 'tilted') {
     // Keep the full projection inside the stage while limiting the width on ultrawide viewports.
     const projectedWidthLimit = 0.98 / getPlaytestTrackScale(laneTilt, 1)
-    const halfWidth = Math.min(getPlaytestTrackHalfWidth(laneTilt), projectedWidthLimit, height * 1.9 / width)
+    const halfWidth = Math.min(getPlaytestTrackHalfWidth(laneTilt), projectedWidthLimit, Math.min(TILTED_TRACK_MAX_WIDTH, height * 1.3) / width)
     return { halfWidth, horizon }
   }
   const halfWidth = layout === 'portrait'

@@ -1,4 +1,7 @@
-import { autoPlayCopy, comboLabel, timingLabels, playPauseCopy, redZoneCopy, settingsCopy, improvisationCopy as copy } from '@/config/app'
+import { HitVolumeSlider } from '@/features/playtest/HitVolumeSlider'
+import { HitSound } from '@/features/playtest/hitSound'
+import { useSound } from '@/app/sound'
+import { autoPlayCopy, playHudLabels, timingLabels, playPauseCopy, redZoneCopy, settingsCopy, improvisationCopy as copy } from '@/config/app'
 import { mergeRecording, recordingConflicts } from '@/features/chart/improvisation'
 import { correctImprovisedNotes } from '@/features/chart/improvisationCorrection'
 import { shakeAt, shakeTransform, trackShakes } from '@/features/chart/effects/trackShake'
@@ -24,8 +27,8 @@ import { PlaytestOpeningTrace } from '@/features/playtest/openingTrace'
 import { createRedZoneIndex, RED_HOLD_GRACE_MS, RedZoneTracker } from '@/features/playtest/redZones'
 import { PlaybackClock } from '@/features/playtest/PlaybackClock'
 import { PlaytestRenderer, type PlaytestStats } from '@/features/playtest/PlaytestRenderer'
-import { getPlaytestLaneCenterPercent, getPlaytestLanePositionPercent, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, TOUCH_LANE_START_Y } from '@/features/playtest/playtestGeometry'
-import { accuracyFromUnits, judgmentUnits, scoreFromUnits, type Judgment } from '@/features/playtest/scoring'
+import { judgmentGrid, getPlaytestLaneCenterPercent, getPlaytestLanePositionPercent, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, TOUCH_LANE_START_Y } from '@/features/playtest/playtestGeometry'
+import { accuracyFromUnits, MAX_SCORE, judgmentUnits, scoreFromUnits, type Judgment } from '@/features/playtest/scoring'
 import { usePlaytestViewport } from '@/features/playtest/usePlaytestViewport'
 
 const INITIAL_STATS: PlaytestStats = { fps: 0, backend: 'WebGL2', renderScale: 1, notes: 0, drawCalls: 0, frameTimeP95: 0, frameTimeMax: 0, longFramePercent: 0, clockStalls: 0 }
@@ -81,6 +84,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const { preferences, setPreferences } = usePreferences()
   const { portrait, mobileWeb, trackLayout } = usePlaytestViewport(preferences)
   const canChangeRate = fromEditor && !formalSession
+  const showPerformance = fromEditor && !formalSession && !improvising
   const [rateReady, setRateReady] = useState(false)
   const playbackRate = canChangeRate ? preferences.playtestPlaybackRate ?? 1 : 1
   const canBufferAudio = mobileWeb && typeof AudioContext !== 'undefined' && typeof OfflineAudioContext !== 'undefined'
@@ -127,27 +131,33 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     }
   }, [audioRef, audioUrl, bufferedAudio, canBufferAudio, mobileWeb, playbackRate])
   useEffect(() => () => bufferedAudio.dispose(), [bufferedAudio])
+  const { enabled: soundEnabled } = useSound()
+  const hitSound = useMemo(() => new HitSound(preferences.hitSound), [preferences.hitSound])
+  useLayoutEffect(() => { hitSound.setVolume(preferences.hitSoundVolume) }, [hitSound, preferences.hitSoundVolume])
+  useEffect(() => () => hitSound.dispose(), [hitSound])
+  const [hitLayer, setHitLayer] = useState<PlaytestRenderer['hits'] | null>(null)
+  const atlasFallback = hitLayer === undefined
   const spriteDpr = window.devicePixelRatio || 1
   // The largest tap and hold effects are about 352 and 272 CSS pixels.
   const tapSpriteSrc = mobileWeb ? mobileTapSprite : spriteDpr <= 1.45 ? compactTapSprite : defaultTapSprite
   const holdSpriteSrc = mobileWeb || spriteDpr <= 1.4 ? mobileHoldSprite : defaultHoldSprite
   const notes = useMemo(() => chart.notes.filter((note) => !note.disabled), [chart.notes])
   const notesHaveRed = useMemo(() => notes.some((note) => note.red), [notes])
-  preload(tapSpriteSrc, { as: 'image' })
-  preload(holdSpriteSrc, { as: 'image' })
+  if (notesHaveRed) preload(redSprite, { as: 'image' })
   useEffect(() => {
     if (typeof Image.prototype.decode !== 'function') return
-    const images = [tapSpriteSrc, holdSpriteSrc, ...(notesHaveRed ? [redSprite] : [])].map((src) => {
+    const images = [...(atlasFallback ? [tapSpriteSrc, holdSpriteSrc] : []), ...(notesHaveRed ? [redSprite] : [])].map((src) => {
       const image = new Image()
       image.src = src
       void image.decode?.().catch(() => undefined)
       return image
     })
     return () => images.forEach((image) => { image.removeAttribute('src') })
-  }, [tapSpriteSrc, holdSpriteSrc, notesHaveRed])
+  }, [atlasFallback, tapSpriteSrc, holdSpriteSrc, notesHaveRed])
   const laneTilt = trackLayout === 'tilted' ? Math.max(1, preferences.laneTilt) : 0
   const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }))
   const particleAppearance = useParticleAppearance(preferences.particleAppearanceId)
+  const useAtlas = atlasFallback || Boolean(particleAppearance)
   const tapEffectDuration = particleAppearance?.tap.duration ?? 400
   const centeredJudgment = preferences.judgmentDisplay === 'center'
   const canvasRef = useRef<HTMLCanvasElement>(null)
@@ -270,6 +280,9 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       if (startedAs === 'Miss' && !holdTicksRef.current.get(id)) continue
       if (note && pressedRef.current.has(note.lane) && !droppedHoldsRef.current.has(id)) lanes.add(note.lane)
     }
+    let mask = 0
+    for (const lane of lanes) mask |= 1 << lane
+    rendererRef.current?.hits?.sustain(mask)
     setHoldSprites((previous) => {
       const next = new Map(previous)
       for (const lane of lanes) next.set(lane, 'active')
@@ -372,6 +385,11 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   }, [fakeHeads, fakeNotes, getAudio, holdTicksById, notesByTime, redTracker, syncBackgroundVideoTime, updateProgress])
 
   const judgeHead = useCallback((note: ChartNote, result: Judgment, now: number, timing?: FeedbackTiming) => {
+    if (result !== 'Miss') {
+      const hold = note.kind === 'hold'
+      rendererRef.current?.hits?.hit(note.lane, hold, result === 'Good')
+      if (soundEnabled) hitSound.play(hold ? 'hold' : 'tap', result === 'Good')
+    }
     if (note.animation && result !== 'Miss') rendererRef.current?.animateHit(note, now)
     openingTrace?.mark('note-head', { kind: note.kind, lane: note.lane, noteMs: note.time, result })
     if (note.kind === 'hold') {
@@ -379,7 +397,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       rendererRef.current?.setHoldActive(note.id, true); updateActiveHoldLanes()
     } else { judgedRef.current.set(note.id, result); rendererRef.current?.hideNote(note.id) }
     registerJudgment(note.lane, result, note.kind !== 'hold' && result !== 'Miss' ? 'tap' : null, timing)
-  }, [openingTrace, registerJudgment, updateActiveHoldLanes])
+  }, [hitSound, soundEnabled, openingTrace, registerJudgment, updateActiveHoldLanes])
 
   const processFrame = useCallback((now: number) => {
     timeRef.current = now
@@ -412,13 +430,21 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       const ticks = holdTicksById.get(id) ?? []
       const firstTickIndex = holdTicksRef.current.get(id) ?? 0
       let nextTickIndex = firstTickIndex
+      const held = autoPlay ? !redZones.contains(note.lane, now) : pressedRef.current.has(note.lane) && !droppedHoldsRef.current.has(id)
       while (nextTickIndex < ticks.length && ticks[nextTickIndex] <= now) {
         registerJudgment(note.lane, (autoPlay || (pressedRef.current.has(note.lane) && !droppedHoldsRef.current.has(id))) ? 'Perfect' : 'Miss')
+        if (held) rendererRef.current?.hits?.pulse(note.lane)
         nextTickIndex += 1
       }
+      const nextPulse = ticks[nextTickIndex] ?? endTime
+      rendererRef.current?.hits?.approachTick(note.lane, held ? nextPulse - now : -1)
       holdTicksRef.current.set(id, nextTickIndex)
       if (startedAs === 'Miss' && firstTickIndex === 0 && nextTickIndex > 0) updateActiveHoldLanes()
       if (now >= endTime) {
+        if (held && (startedAs !== 'Miss' || nextTickIndex > 0)) {
+          rendererRef.current?.hits?.finish(note.lane)
+          if (soundEnabled) hitSound.play('release')
+        }
         judgedRef.current.set(id, startedAs)
         holdStartsRef.current.delete(id); holdTicksRef.current.delete(id); droppedHoldsRef.current.delete(id)
         rendererRef.current?.setHoldActive(id, false); rendererRef.current?.hideNote(id)
@@ -447,7 +473,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       }
     }
     checkRedZones(now)
-  }, [autoPlay, judgeHead, syncAutoLanes, redZones, checkRedZones, fakeHeads, fakeNotes, holdTicksById, noteById, notesByTime, registerJudgment, updateActiveHoldLanes, windows])
+  }, [hitSound, soundEnabled, autoPlay, judgeHead, syncAutoLanes, redZones, checkRedZones, fakeHeads, fakeNotes, holdTicksById, noteById, notesByTime, registerJudgment, updateActiveHoldLanes, windows])
 
   const trackRef = useRef<HTMLDivElement>(null)
   const shakes = useMemo(() => trackShakes(chart.effects), [chart.effects])
@@ -573,7 +599,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       initialRenderScale: mobileWeb ? 0.85 : hasVideoBackground ? 0.9 : 1,
       beforeDraw: (time, timestamp) => beforeDrawRef.current(time, timestamp),
       openingTrace,
-      onStats: setStats,
+      onStats: showPerformance ? setStats : undefined,
       onViewportResize: (width, height) => setViewport((current) => current.width === width && current.height === height ? current : { width, height }),
     })
     for (const id of judgedRef.current.keys()) renderer.hideNote(id)
@@ -585,8 +611,24 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     }
     for (const lane of pressedRef.current) renderer.setLanePressed(lane, true)
     rendererRef.current = renderer
+    setHitLayer(() => renderer.hits)
     return () => { rendererRef.current = null; renderer.destroy() }
-  }, [chart.bpm, chart.bpmChanges, chart.effects, chart.duration, chart.offset, getRenderTime, hasCustomBackground, hasVideoBackground, laneTilt, mobileWeb, noteById, notes, openingTrace, preferences.noteScrollSpeed, trackLayout])
+  }, [chart.bpm, chart.bpmChanges, chart.effects, chart.duration, chart.offset, getRenderTime, hasCustomBackground, hasVideoBackground, laneTilt, mobileWeb, noteById, notes, openingTrace, preferences.noteScrollSpeed, showPerformance, trackLayout])
+
+  useLayoutEffect(() => {
+    const hits = hitLayer
+    if (!hits) return
+    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    const configure = () => {
+      hits.reset()
+      hits.enabled = !useAtlas
+      hits.reduced = preferences.reduceMotion || Boolean(motion?.matches)
+      updateActiveHoldLanes()
+    }
+    configure()
+    motion?.addEventListener?.('change', configure)
+    return () => motion?.removeEventListener?.('change', configure)
+  }, [hitLayer, useAtlas, preferences.reduceMotion, updateActiveHoldLanes])
 
   useEffect(() => {
     resetRun(runStartTimeRef.current)
@@ -618,6 +660,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     if (!audioUrl || !audio) { showToast(text('请先在编辑器的谱面信息中选择可用音频', 'Select usable audio in the editor’s Chart Info first')); return }
     if (playingRef.current) return
     setRateReady(false)
+    if (soundEnabled) hitSound.unlock()
     const tryBuffered = audioStatus === 'buffered'
     if (tryBuffered) bufferedAudio.unlock()
     const playbackEpoch = needsPrerollRef.current ? prerollEpochRef.current + 1 : prerollEpochRef.current
@@ -689,7 +732,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
       void startAudio()
     }
     prerollFrameRef.current = requestAnimationFrame(advancePreroll)
-  }, [audioRef, audioStatus, audioUrl, bufferedAudio, canStart, chart.backgroundType, getAudio, hasCustomBackground, notes, openingTrace, playbackRate, preferences.trackBackgroundBlur, settingsOpen, showToast, syncBackgroundVideoPlayback, text])
+  }, [hitSound, soundEnabled, audioRef, audioStatus, audioUrl, bufferedAudio, canStart, chart.backgroundType, getAudio, hasCustomBackground, notes, openingTrace, playbackRate, preferences.trackBackgroundBlur, settingsOpen, showToast, syncBackgroundVideoPlayback, text])
 
   const restart = useCallback(() => resetRun(runStartTimeRef.current), [resetRun])
 
@@ -895,7 +938,8 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   const { halfWidth } = getPlaytestViewportGeometry(trackLayout, laneTilt, preferences.noteScrollSpeed, viewport.width, viewport.height)
   const laneEdge = (edge: number, y: number) => getPlaytestLanePositionPercent(edge, laneTilt, y, halfWidth)
   const laneX = (lane: number) => getPlaytestLaneCenterPercent(lane, laneTilt, halfWidth)
-  const trackInset = laneEdge(0, JUDGMENT_LINE_Y)
+  const grid = useMemo(() => judgmentGrid(viewport.width, viewport.height, halfWidth, laneTilt),
+    [viewport.width, viewport.height, halfWidth, laneTilt])
   const trackTopInset = laneEdge(0, 0)
   const trackBottomInset = laneEdge(0, 1)
   const judgmentFeedback = centeredJudgment ? feedback.filter(({ id }) => id === latestFeedbackId) : feedback
@@ -911,8 +955,8 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
   </div>)
 
   return <div className="playtest-page page-enter" data-orientation={portrait ? 'portrait' : 'landscape'} style={{
+    '--lane-word-size': `${viewport.width * halfWidth / 23}px`,
     '--judgment-duration': `${JUDGMENT_MS}ms`,
-    '--playtest-track-inset': `${trackInset}%`,
     '--playtest-effect-width': `${halfWidth * 60}%`,
     '--playtest-judgment-bottom': `${100 - JUDGMENT_LINE_Y * 100}%`,
     '--playtest-touch-height': `${(1 - TOUCH_LANE_START_Y) * 100}%`,
@@ -926,8 +970,13 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
           clipPath: `polygon(${trackTopInset}% 0, ${100 - trackTopInset}% 0, ${100 - trackBottomInset}% 100%, ${trackBottomInset}% 100%)`,
         }} />}
       <canvas ref={canvasRef} className="playtest-canvas" aria-label={text('WebGL2 谱面试玩画面', 'WebGL2 chart playtest')} />
-      <div className="playtest-vignette" /><div className="playtest-judgment-line" />
-      {LANES.map((lane) => {
+      <div className="playtest-vignette" />
+      <svg className="playtest-judgment-line" aria-hidden="true" height={grid.height}
+        viewBox={`0 0 ${viewport.width} ${grid.height}`} preserveAspectRatio="none">
+        <polygon points={`${grid.top[0]},0 ${grid.top[4]},0 ${grid.bottom[4]},${grid.height} ${grid.bottom[0]},${grid.height}`} />
+        {[1, 2, 3].map(i => <line key={i} x1={grid.top[i]} y1={0} x2={grid.bottom[i]} y2={grid.height} />)}
+      </svg>
+      {useAtlas && LANES.map((lane) => {
         const effect = feedback.find((item) => item.lane === lane && item.sprite === 'tap')
         return <ParticleSprite key={lane} playbackId={effect?.id ?? null} hidden={!effect}
           className={effect && `playtest-hit-effect ${effect.result.toLowerCase()}`}
@@ -940,7 +989,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         defaultSrc={redSprite} reduceMotion={preferences.reduceMotion}
       />)}
       {!centeredJudgment && judgments}
-      {LANES.map((lane) => {
+      {useAtlas && LANES.map((lane) => {
         const state = holdSprites.get(lane)
         return <ParticleSprite key={lane} playbackId={state ? 1 : null} hidden={!state}
           className={state && (state === 'finishing' ? 'playtest-hold-effect finishing' : 'playtest-hold-effect')}
@@ -958,10 +1007,28 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         {playbackRate}×
       </Button>}
     </header>
-    <aside className="playtest-score"><span>SCORE</span><strong>{score.toString().padStart(8, '0')}</strong><span>ACCURACY</span><strong>{accuracy.toFixed(2)}%</strong></aside>
-    <aside className="playtest-performance"><div><Gauge /><span><b>{stats.fps || '—'} FPS · P95 {stats.frameTimeP95.toFixed(1)} MS</b><small>MAX {stats.frameTimeMax.toFixed(1)} MS · {Math.round(stats.renderScale * 100)}% SCALE</small></span></div><div><Sparkles /><span><b>{stats.notes} NOTES</b><small>{stats.longFramePercent.toFixed(1)}% LONG · {stats.clockStalls} CLOCK STALLS</small></span></div></aside>
+    <aside className="playtest-score">
+      <div>
+        <span>{playHudLabels.score}</span>
+        <strong>{score.toString().padStart(8, '0')}</strong>
+        <div className="playtest-score-track" aria-hidden="true">
+          <i style={{ transform: `scaleX(${score / MAX_SCORE})` }} />
+        </div>
+      </div>
+      <div>
+        <span>{playHudLabels.accuracy}</span>
+        <strong>{accuracy.toFixed(2)}%</strong>
+      </div>
+    </aside>
+    {showPerformance && <aside className="playtest-performance">
+      <div><Gauge /><span><b>{stats.fps || '—'} FPS · P95 {stats.frameTimeP95.toFixed(1)} MS</b><small>MAX {stats.frameTimeMax.toFixed(1)} MS · {Math.round(stats.renderScale * 100)}% SCALE</small></span></div>
+      <div><Sparkles /><span><b>{stats.notes} NOTES</b><small>{stats.longFramePercent.toFixed(1)}% LONG · {stats.clockStalls} CLOCK STALLS</small></span></div>
+    </aside>}
     <div className="playtest-hud">
-      <div className="playtest-combo">{combo > 0 && <b data-label={comboLabel}>{combo}</b>}</div>
+      <div className="playtest-combo" data-label={combo > 0 ? playHudLabels.combo : undefined}>
+        {combo > 0 && <b key={combo}>{combo}</b>}
+        {combo >= 100 && <i key={`streak-${Math.floor(combo / 100)}`} aria-hidden="true" />}
+      </div>
       {centeredJudgment && judgments}
     </div>
     {!playing && !pauseOpen && !completed && !exitStep && !settingsOpen && (
@@ -1003,6 +1070,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
         <DialogHeader><DialogTitle>{text(playPauseCopy.pause.zh, playPauseCopy.pause.en)}</DialogTitle><DialogDescription>{chart.title}</DialogDescription></DialogHeader>
         <div className="playtest-pause-actions" data-scroll-region>
           <Button disabled={!canStart} onClick={resume}><Play />{text(playPauseCopy.resume.zh, playPauseCopy.resume.en)}</Button>
+          <HitVolumeSlider />
           {canChangeRate && <PlaytestRate value={playbackRate} onChange={changePlaytestRate} />}
           <Button variant="outline" disabled={!canStart || improvising && recordedRef.current.length > 0} onClick={restartFromPause}><RotateCcw />{text(restartCopy.zh, restartCopy.en)}</Button>
           {onSettings && <Button variant="outline" onClick={onSettings}><Settings />{settingsLabel}</Button>}
@@ -1024,7 +1092,7 @@ export default function PlaytestPage({ fromEditor = false, onSettings, settingsO
     <Dialog open={completed && !pauseOpen} onMobileBack={openPause}><DialogContent showCloseButton={false} className="result-dialog" onEscapeKeyDown={(event) => { event.preventDefault(); openPause() }}>
       <DialogHeader><span className="eyebrow">PLAY RESULT</span><DialogTitle>{text('演奏完成', 'Chart cleared')}</DialogTitle><DialogDescription>{chart.title} · {chart.artist}</DialogDescription></DialogHeader>
       <div className="result-grade">{accuracy >= 99 ? 'SS' : accuracy >= 95 ? 'S' : accuracy >= 90 ? 'A' : accuracy >= 80 ? 'B' : 'C'}</div>
-      <div className="result-score"><span>SCORE</span><strong>{score.toString().padStart(8, '0')}</strong><small>{accuracy.toFixed(2)}% ACCURACY</small></div>
+      <div className="result-score"><span>{playHudLabels.score}</span><strong>{score.toString().padStart(8, '0')}</strong><small>{accuracy.toFixed(2)}% {playHudLabels.accuracy}</small></div>
       <div className="result-judgments"><div><span>PERFECT</span><b>{resultCountsRef.current.Perfect}</b></div><div><span>GOOD</span><b>{resultCountsRef.current.Good}</b></div><div><span>MISS</span><b>{resultCountsRef.current.Miss}</b></div><div><span>MAX COMBO</span><b>{combo}</b></div></div>
       <div className="result-actions"><Button onClick={restart}><RotateCcw />{text('再来一次', 'Retry')}</Button><Button variant="outline" onClick={leave}><ArrowLeft />{text('退出游玩', 'Leave play')}</Button></div>
     </DialogContent></Dialog>

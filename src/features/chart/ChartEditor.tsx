@@ -492,6 +492,7 @@ export function ChartEditor({ ref, chart, laneWidthPx, currentTime, subdivision,
           event.currentTarget.setPointerCapture?.(event.pointerId)
           startPan(event)
         }}>
+        <div className="editor-shake-clip">
         <div className={`lane-editor ${tool === 'region' || tool === 'tempo' || tool === 'effect' || tool === 'shake' ? 'region-mode' : ''}`} ref={laneRef} style={{ width: laneWidth, transform: shakeTransform(shake) }}
           onPointerDownCapture={tool === 'effect' || tool === 'shake' ? (event) => {
             if ((event.target as Element).closest('.shake-marker, .effect-marker')) return
@@ -537,6 +538,7 @@ export function ChartEditor({ ref, chart, laneWidthPx, currentTime, subdivision,
             </div>
           })}{holdStart && <div className="hold-pending" style={{ left: `${holdStart.lane * 25 + 2}%`, top: yAt(holdStart.time) - 8, '--lane': redMode ? 'var(--red-zone)' : LANE_COLORS[holdStart.lane] } as React.CSSProperties} />}</div>
           <div className="judgment-line" style={{ top: judgmentY }} />
+        </div>
         </div>
       </div>
     </div>

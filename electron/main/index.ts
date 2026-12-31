@@ -10,6 +10,7 @@ import { defaultThemePalettes } from '../../src/app/theme'
 import { embeddedCoverExtension } from '../../src/shared/embeddedCover'
 import { chartPackageExtensions, createChartPackage, isChartPackageFile, readChartPackage } from '../../src/features/chart/chartPackage'
 import { normalizeChart, normalizeManagedChart } from '../../src/features/chart/types'
+import { packRefresh, unpackRefresh } from '../../src/features/chart/refreshStorage'
 import { readAnalysisAudio } from './analysisAudio'
 import { discardYoutubeImport, getYoutubeImport, registerYoutubeImport } from './youtubeImport'
 
@@ -38,7 +39,7 @@ function parseStoredChart(id: string): StoredChart | null {
   try {
     const value = JSON.parse(readFileSync(chartFile(id), 'utf8')) as Partial<StoredChart>
     if (!value.chart || typeof value.chart !== 'object') return null
-    return { id, chart: value.chart, updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0 }
+    return { id, chart: unpackRefresh(value.chart), updatedAt: typeof value.updatedAt === 'number' ? value.updatedAt : 0 }
   } catch { return null }
 }
 
@@ -78,7 +79,7 @@ function writeStoredChart(id: string, chart: Record<string, unknown>) {
   const record = { id, chart: { ...normalizeChart(chart) }, updatedAt: Date.now() }
   const target = chartFile(id)
   const temporary = `${target}.${process.pid}.tmp`
-  writeFileSync(temporary, JSON.stringify(record, null, 2), 'utf8')
+  writeFileSync(temporary, JSON.stringify({ ...record, chart: packRefresh(record.chart) }, null, 2), 'utf8')
   renameSync(temporary, target)
   return record
 }
@@ -499,7 +500,7 @@ function registerIpc(): void {
       copyFileSync(managedCoverSource, path.join(path.dirname(result.filePath), coverName))
       exported.coverPath = coverName
     }
-    writeFileSync(result.filePath, JSON.stringify(exported, null, 2), 'utf8')
+    writeFileSync(result.filePath, JSON.stringify(packRefresh(exported), null, 2), 'utf8')
     return result.filePath
   })
   ipcMain.handle('library:reveal', async () => { ensureLibrary(); await shell.openPath(libraryRoot()); return libraryRoot() })

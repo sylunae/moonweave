@@ -2,22 +2,24 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { DEFAULT_CHART, type Chart, type ChartNote } from '@/features/chart/types'
+import { HitEffects } from '@/features/playtest/hitEffects'
 import PlaytestPage from '@/pages/PlaytestPage'
 import { SoundProvider } from '@/app/sound'
 
 const state = vi.hoisted(() => ({ editor: {} as Record<string, unknown>, options: {} as { notes: ChartNote[]; getRecordedNotes(): ChartNote[]; getTime(): number; beforeDraw(time: number, timestamp: number): void }, navigate: vi.fn(), lanePressed: vi.fn(), judgmentDisplay: 'lane' }))
-const particles = vi.hoisted(() => ({ id: null as string | null, readAssets: vi.fn() }))
+const particles = vi.hoisted(() => ({ hits: undefined as HitEffects | undefined, id: null as string | null, readAssets: vi.fn() }))
 vi.mock('@/features/appearance/particleLibrary', () => ({ readParticleAssets: particles.readAssets }))
 vi.mock('@/features/chart/ChartProvider', () => ({ useChart: () => state.editor }))
 vi.mock('@/features/platform/PlatformProvider', () => ({ usePlatform: () => ({ session: null }) }))
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (zh: string) => zh }) }))
 vi.mock('@/app/navigation', () => ({ navigate: (...args: unknown[]) => state.navigate(...args) }))
-vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: {
+vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: { hitSoundVolume: 100,
   playbackRate: 1, timingWindow: 'normal', laneTilt: 0, noteScrollSpeed: 7, playKeys: ['d', 'f', 'j', 'k'],
   judgmentDisplay: state.judgmentDisplay,
   particleAppearanceId: particles.id, reduceMotion: Boolean(particles.id),
 } }) }))
 vi.mock('@/features/playtest/PlaytestRenderer', () => ({ PlaytestRenderer: class {
+  hits = particles.hits
   constructor(options: typeof state.options) { state.options = options }
   reset() {} destroy() {} hideNote() {} setHoldActive() {} setHoldStarted() {} setLanePressed = state.lanePressed
 } }))
@@ -30,7 +32,9 @@ const commitEdit = vi.fn()
 const flush = vi.fn()
 
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   state.judgmentDisplay = 'lane'
+  particles.hits = undefined
   particles.id = null
   particles.readAssets.mockReset()
   frames = new Map()
@@ -91,6 +95,7 @@ it('ignores decorative taps, holds and hazards even when covering a playable not
     { ...note('decorative-hold', 750), kind: 'hold', endTime: 2500, visualOnly: true }, note('real', 500)])
   render(<PlaytestPage />); await start(); tap(0.5)
   expect(score()).toBe('10000000')
+  expect(document.querySelector<HTMLElement>('.playtest-score-track i')?.style.transform).toBe('scaleX(1)')
   await frame(3000)
   expect(combo()).toBe('1')
   expect(screen.queryByText('Miss')).toBeNull()
@@ -296,6 +301,7 @@ it.each([
 })
 
 it('uses the selected appearance for tap and hold effects during play', async () => {
+  particles.hits = new HitEffects(0, false)
   particles.id = 'custom-look'
   const tapAtlas = new Blob(['tap']), holdAtlas = new Blob(['hold'])
   particles.readAssets.mockResolvedValue({
@@ -317,6 +323,7 @@ it('uses the selected appearance for tap and hold effects during play', async ()
 
   const hit = document.querySelector<HTMLElement>('.playtest-hit-effect')
   const hold = document.querySelector<HTMLImageElement>('.playtest-hold-effect img')
+  expect(particles.hits.enabled).toBe(false)
   expect(particles.readAssets).toHaveBeenCalledWith('custom-look')
   expect(hit?.querySelector('img')?.getAttribute('src')).toBe('blob:tap-atlas')
   expect(hit?.style.getPropertyValue('--playtest-sprite-duration')).toBe('650ms')
@@ -449,4 +456,25 @@ it('keeps gameplay lane touches silent with menu sounds enabled', async () => {
   expect(combo()).toBe('1')
   expect(createAudio).not.toHaveBeenCalled()
   expect(playUiSound).not.toHaveBeenCalled()
+})
+
+it('routes real judgments to the GPU and only releases a held tail', async () => {
+  const hits = particles.hits = new HitEffects(0, false)
+  const attack = vi.spyOn(hits, 'hit')
+  const release = vi.spyOn(hits, 'finish')
+  chart([note('tap', 500), { ...note('held', 1000, 1), kind: 'hold', endTime: 1600 },
+    { ...note('dropped', 1000, 2), kind: 'hold', endTime: 1600 }, note('missed', 2000)])
+  render(<PlaytestPage />)
+  await start()
+  tap(.5)
+  move(1000)
+  fireEvent.keyDown(window, { key: 'f' })
+  fireEvent.keyDown(window, { key: 'j' })
+  move(1200)
+  fireEvent.keyUp(window, { key: 'j' })
+  await frame(1650)
+  await frame(2500)
+  expect(attack.mock.calls).toEqual([[0, false, false], [1, true, false], [2, true, false]])
+  expect(release.mock.calls).toEqual([[1]])
+  expect(document.querySelector('.playtest-hit-effect, .playtest-hold-effect')).toBeNull()
 })

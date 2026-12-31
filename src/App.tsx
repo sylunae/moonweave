@@ -1,3 +1,4 @@
+import { AppMusic } from '@/app/AppMusic'
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react'
 import { NAVIGATE_EVENT, navigate } from '@/app/navigation'
 import { appConfig, isRouteId, type RouteId } from '@/config/app'
@@ -84,7 +85,7 @@ export default function App({ showEarlyAccessNotice }: { showEarlyAccessNotice: 
 
   const showNavigation = !settingsFromPlay && route !== 'editor' && route !== 'playtest'
 
-  return <TooltipProvider><ChartProvider><PlatformProvider>
+  return <TooltipProvider><AppMusic active={showNavigation}><ChartProvider><PlatformProvider>
     <div className={`app-shell${hasAppTitlebar ? ' has-app-titlebar' : ''}`}>
       {hasAppTitlebar && route !== 'playtest' && route !== 'editor' && <header className="app-titlebar"><div className="app-titlebar-drag" /><span>{appConfig.titlebar}</span></header>}
       {showNavigation && <AppNavigation route={route} />}
@@ -102,5 +103,5 @@ export default function App({ showEarlyAccessNotice }: { showEarlyAccessNotice: 
       </main>}
       {showEarlyAccessNotice && <EarlyAccessDialog />}
     </div>
-  </PlatformProvider></ChartProvider></TooltipProvider>
+  </PlatformProvider></ChartProvider></AppMusic></TooltipProvider>
 }

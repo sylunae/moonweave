@@ -18,7 +18,7 @@ vi.mock('@/app/preferences', () => ({ usePreferences: () => ({
     expect(next.playbackRate).toBe(0.5)
     state.playtestRate = next.playtestPlaybackRate
   },
-  preferences: {
+  preferences: { hitSoundVolume: 100,
   reduceMotion: state.reduceMotion, autoTrackMode: false, trackMode: state.laneTilt > 0 ? 'tilted' : 'vertical',
   playbackRate: 0.5, playtestPlaybackRate: state.playtestRate, timingWindow: 'normal', laneTilt: state.laneTilt, noteScrollSpeed: 7, playKeys: ['d', 'f', 'j', 'k'],
 } }) }))
@@ -34,6 +34,7 @@ let frames: Map<number, FrameRequestCallback>
 let frameId = 0
 
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('sylunae', {})
   frames = new Map()
   state.session = null
@@ -65,6 +66,8 @@ it.each([
   audio.playbackRate = 0.5
   if (entry === 'manage') state.session = { chart: state.editor.chart, audioUrl: 'blob:formal-audio', returnRoute: 'manage' }
   render(<PlaytestPage fromEditor={entry === 'editor'} />)
+  expect(Boolean(document.querySelector('.playtest-performance'))).toBe(entry === 'editor')
+  expect(document.querySelector<HTMLElement>('.playtest-score-track i')?.style.transform).toBe('scaleX(0)')
   const player = entry === 'manage' ? document.querySelector('audio')! : audio
   fireEvent.keyDown(window, { code: 'Space' })
   await act(async () => {
@@ -84,7 +87,8 @@ it.each([true, false])('moves the track and judgment line together, respecting r
   render(<PlaytestPage fromEditor />)
   const layer = document.querySelector<HTMLElement>('.playtest-track-layer')!
   expect(layer.querySelector('canvas')).toBeTruthy()
-  expect(layer.querySelector('.playtest-judgment-line')).toBeTruthy()
+  expect(layer.querySelector('.playtest-judgment-line polygon')).toBeTruthy()
+  expect(layer.querySelectorAll('.playtest-judgment-line line')).toHaveLength(3)
   expect(layer.querySelector('.playtest-score')).toBeNull()
   fireEvent.keyDown(window, { code: 'Space' })
   await act(async () => {

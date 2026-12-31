@@ -1,15 +1,18 @@
-import { defaultThemePalettes, themeCssVariables } from '@/app/theme'
+import { createHitPass } from './hitPass'
+import { compileProgram, type GLProgram } from './glProgram'
+import { playtestColors } from './playtestColors'
 import { beatAtTime } from '@/features/chart/tempoMap'
 import { motionValue, type NoteAnimation } from '@/features/chart/effects/noteAnimation'
 import { groupNoteMotion, MotionGeometry } from './noteMotion'
 import type { ChartEffect } from '@/features/chart/effects/scrollSpeed'
 import { createSpeedBeatPositions, createSpeedGeometry, type VisualNote } from './speedGeometry'
 import type { BpmChange, ChartNote } from '@/features/chart/types'
-import { getPlaytestTrackScale, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, normalizeLaneTilt, TRACK_TOP_SCALE_RANGE, type PlaytestTrackLayout } from './playtestGeometry'
+import { NOTE_LANE_FILL, noteHeadHeight, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, normalizeLaneTilt, TRACK_TOP_SCALE_RANGE, type PlaytestTrackLayout } from './playtestGeometry'
 import { NOTE_APPEARANCE } from './noteAppearance'
 import type { PlaytestOpeningTrace } from './openingTrace'
 
 const NOTE_STRIDE = 8
+const HOLD_EDGE_PERIOD_MS = 460
 // The shader reserves shape 2 for holds that need a visible stem at zero scroll.
 const ANIMATED_HOLD = 2
 const ACTIVE_HOLD = 1
@@ -25,13 +28,6 @@ const TRACK_BOUNDARY_VERTICES = [
   -1, 0, -1, 0.86, -1, 0.86, -1, 1,
   1, 0, 1, 0.86, 1, 0.86, 1, 1,
 ]
-const LANE_GLOW_COLORS = [
-  [0.192, 0.843, 1, 1],
-  [0.718, 0.533, 1, 1],
-  [0.718, 0.533, 1, 1],
-  [0.192, 0.843, 1, 1],
-] as const
-
 export interface PlaytestStats {
   fps: number
   backend: 'WebGL2'
@@ -64,14 +60,9 @@ interface PlaytestRendererOptions {
   beforeDraw?(chartTime: number, timestamp: number): void
   initialRenderScale?: number
   openingTrace?: PlaytestOpeningTrace | null
-  onStats(stats: PlaytestStats): void
+  onStats?(stats: PlaytestStats): void
   onViewportResize?(width: number, height: number): void
   onAutoplayHit?(lane: number): void
-}
-
-type GLProgram = {
-  program: WebGLProgram
-  uniforms: Record<string, WebGLUniformLocation | null>
 }
 
 const NOTE_VERTEX = `#version 300 es
@@ -86,6 +77,7 @@ uniform float uRealTime;
 uniform float uHorizon;
 uniform float uTilt;
 uniform float uTrackWidth;
+uniform float uHeadHeight;
 uniform vec2 uViewportSize;
 out float vLaneX;
 out float vScreenYTimesW;
@@ -126,22 +118,23 @@ vec2 projectTrack(float lanePosition, float screenY) {
 void main() {
   float lane = iNote.x;
   bool hold = iNote.w > 0.5;
-  const float laneFill = 0.86;
+  const float laneFill = ${NOTE_LANE_FILL};
   float noteWidth = max(1.0, laneFill * uTrackWidth * uViewportSize.x / 4.0);
   vLaneX = aCorner.x;
   float lanePosition = (lane + 0.5 + (vLaneX - 0.5) * laneFill) / 4.0;
-  float headBottom = visualScreenY(iNote.y);
+  float headCenter = visualScreenY(iNote.y);
+  float halfHead = .5 * uHeadHeight * max(0.0, trackScaleAt(headCenter));
+  float headBottom = headCenter + halfHead;
+  float headTop = headCenter - halfHead;
+  float headHeight = 2.0 * halfHead;
   float tailY = hold ? visualScreenY(iNote.z) : headBottom;
-  float headScale = max(0.0, trackScaleAt(headBottom));
-  float maxHeadHeight = min(48.0, uViewportSize.y * 0.07);
-  float headHeight = min(maxHeadHeight, max(10.0, noteWidth * 0.27)) * headScale / uViewportSize.y;
-  float headTop = headBottom - headHeight;
+  float contactTop = ${JUDGMENT_LINE_Y} - .5 * uHeadHeight;
   float lowerY = hold ? max(headBottom, visualScreenY(iMotion.x)) : headBottom;
   bool clipAtJudgment = iActive == ${ACTIVE_HOLD}.0;
   if (iNote.w > 1.5) {
     // A slow or stopped tail can fit entirely inside the head. Keep one
     // head-height of stem visible, including when a held reverse body is clipped.
-    float visibleLowerY = clipAtJudgment ? min(lowerY, ${JUDGMENT_LINE_Y}) : lowerY;
+    float visibleLowerY = clipAtJudgment ? min(lowerY, contactTop) : lowerY;
     float stemBelow = max(0.0, visibleLowerY - headBottom);
     tailY = min(tailY, headTop - headHeight + stemBelow);
   }
@@ -152,7 +145,7 @@ void main() {
   // projected scale crosses zero the left and right vertices swap, turning
   // the quad into large triangles, so trim the off-screen extent.
   // Ordinary held notes clip at the judgment line. Hit images can travel past it.
-  float clipBottom = clipAtJudgment ? ${JUDGMENT_LINE_Y} : 1.05;
+  float clipBottom = clipAtJudgment ? contactTop : 1.05;
   float bottomY = clamp(lowerY, -0.05, clipBottom);
   float topY = clamp(top, -0.05, clipBottom);
   float screenY = mix(bottomY, topY, aCorner.y);
@@ -179,6 +172,9 @@ flat in float vActive;
 flat in vec2 vMotion;
 uniform vec4 uColors[4];
 uniform vec4 uRedColor;
+uniform vec4 uHoldFlow;
+uniform float uEdgePhase;
+uniform float uHeadHeight;
 uniform vec2 uViewportSize;
 out vec4 outColor;
 ${NOTE_APPEARANCE}
@@ -191,7 +187,28 @@ void main() {
     float width = vNoteBounds.w * gl_FragCoord.w;
     float side = min(vLaneX, 1.0 - vLaneX) * width;
     float end = min(screenY - vNoteBounds.z, vMotion.x - screenY) * uViewportSize.y;
-    opacity *= holdOpacity(side, end, step(0.5, vActive));
+    float held = step(0.5, vActive);
+    opacity *= holdOpacity(side, end, held, vColor > 3.5);
+    if (held > .5 && vColor < 3.5) {
+      float rim = 1. - smoothstep(0., 4., side);
+      float offsetToPad = ${JUDGMENT_LINE_Y} - .5*uHeadHeight - screenY;
+      float toPad = max(0., offsetToPad);
+      float phase = uHoldFlow[int(vColor+.5)];
+      float band = 0.;
+      if (phase >= 0.) {
+        float delta = (toPad - .16*phase) / .024;
+        band = exp(-delta*delta)*(1.-smoothstep(.64,1.,phase));
+      }
+      float contact = 1.-smoothstep(0.,.12,toPad);
+      color = mix(color, vec3(1.), min(.94,.26 + .36*rim + .18*contact + .34*band));
+      float light = holdEdgeLight(side, abs(offsetToPad), uEdgePhase);
+      color = mix(color, vec3(1.), .88*light);
+    }
+  } else if (vColor < 3.5) {
+    float height = max(.00001, vNoteBounds.y - vNoteBounds.x);
+    vec2 uv = vec2(vLaneX, (screenY - vNoteBounds.x) / height);
+    vec2 size = vec2(vNoteBounds.w * gl_FragCoord.w, height * uViewportSize.y);
+    color = noteHead(color, uColors[1].rgb, uColors[0].rgb, uv, size);
   }
   outColor = vec4(color, opacity);
 }`
@@ -239,55 +256,6 @@ void main() {
   outColor = vColor;
 }`
 
-const GLOW_VERTEX = `#version 300 es
-precision highp float;
-layout(location=0) in vec2 aPosition;
-layout(location=1) in float aCoverage;
-uniform float uTrackWidth;
-out float vY;
-out float vCoverage;
-void main() {
-  gl_Position = vec4((aPosition.x * 2.0 - 1.0) * uTrackWidth, 1.0 - aPosition.y * 2.0, 0.1, 1.0);
-  vY = aPosition.y;
-  vCoverage = aCoverage;
-}`
-
-const GLOW_FRAGMENT = `#version 300 es
-precision highp float;
-in float vY;
-in float vCoverage;
-uniform vec3 uColor;
-out vec4 outColor;
-void main() {
-  float t = clamp((vY - 0.13) / 0.87, 0.0, 1.0);
-  float opacity = t < 0.42 ? mix(0.0, 0.05, t / 0.42)
-    : t < 0.74 ? mix(0.05, 0.34, (t - 0.42) / 0.32)
-    : mix(0.34, 0.90, (t - 0.74) / 0.26);
-  outColor = vec4(uColor, opacity * vCoverage);
-}`
-
-function compileProgram(gl: WebGL2RenderingContext, vertex: string, fragment: string, uniforms: string[]): GLProgram {
-  const compile = (type: number, source: string) => {
-    const shader = gl.createShader(type)
-    if (!shader) throw new Error('无法创建 WebGL shader')
-    gl.shaderSource(shader, source)
-    gl.compileShader(shader)
-    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) || 'Shader 编译失败')
-    return shader
-  }
-  const program = gl.createProgram()
-  if (!program) throw new Error('无法创建 WebGL program')
-  const vertexShader = compile(gl.VERTEX_SHADER, vertex)
-  const fragmentShader = compile(gl.FRAGMENT_SHADER, fragment)
-  gl.attachShader(program, vertexShader)
-  gl.attachShader(program, fragmentShader)
-  gl.linkProgram(program)
-  gl.deleteShader(vertexShader)
-  gl.deleteShader(fragmentShader)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) || 'Shader 链接失败')
-  return { program, uniforms: Object.fromEntries(uniforms.map((name) => [name, gl.getUniformLocation(program, name)])) }
-}
-
 function lowerBound(notes: ChartNote[], time: number, useEnd = false) {
   let low = 0
   let high = notes.length
@@ -311,11 +279,10 @@ export class PlaytestRenderer {
   private readonly beatPositions: number[]
   private readonly noteProgram: GLProgram
   private readonly trackProgram: GLProgram
-  private readonly glowProgram: GLProgram
+  private readonly hitPass: ReturnType<typeof createHitPass>
+  get hits() { return this.hitPass?.hits }
   private readonly noteVao: WebGLVertexArrayObject
   private readonly trackVao: WebGLVertexArrayObject
-  private readonly glowVao: WebGLVertexArrayObject
-  private readonly glowVerticesPerLane: number
   private readonly beatVao: WebGLVertexArrayObject
   private readonly noteInstances: WebGLBuffer
   private readonly buffers: WebGLBuffer[] = []
@@ -325,7 +292,7 @@ export class PlaytestRenderer {
   private readonly hiddenNotes = new Set<string>()
   private readonly startedHolds = new Set<string>()
   private readonly activeHolds = new Set<string>()
-  private readonly pressedLanes = new Set<number>()
+  private pressedMask = 0
   private readonly redColor: number[]
   private readonly autoPlayedNotes = new Set<string>()
   private readonly resizeObserver: ResizeObserver
@@ -368,12 +335,7 @@ export class PlaytestRenderer {
     if (this.options.transparentBackground) gl.clearColor(0, 0, 0, 0)
     else gl.clearColor(0.012, 0.018, 0.045, 1)
     this.trackGeometry = getPlaytestViewportGeometry(options.trackLayout ?? 'tilted', options.laneTilt, options.scrollSpeed, 1, 1)
-    const style = getComputedStyle(options.canvas)
-    const noteColor = (key: 'playNoteCyan' | 'playNotePurple' | 'redZone') => {
-      const token = style.getPropertyValue(themeCssVariables[key]).trim()
-      const color = Number.parseInt((/^#[0-9a-f]{6}$/i.test(token) ? token : defaultThemePalettes.dark[key]).slice(1), 16)
-      return [(color >> 16 & 255) / 255, (color >> 8 & 255) / 255, (color & 255) / 255, 1]
-    }
+    const noteColor = playtestColors(options.canvas)
     const cyan = noteColor('playNoteCyan')
     const purple = noteColor('playNotePurple')
     this.palette = new Float32Array([...cyan, ...purple, ...purple, ...cyan])
@@ -387,17 +349,14 @@ export class PlaytestRenderer {
       for (const { id } of notes) this.motionByNote.set(id, geometry)
     }
     this.beatPositions = createSpeedBeatPositions(options, this.geometry.map)
-    this.noteProgram = compileProgram(gl, NOTE_VERTEX, NOTE_FRAGMENT, ['uTime', 'uRealTime', 'uHorizon', 'uTilt', 'uTrackWidth', 'uViewportSize', 'uColors', 'uRedColor'])
+    this.noteProgram = compileProgram(gl, NOTE_VERTEX, NOTE_FRAGMENT, ['uTime', 'uRealTime', 'uHorizon', 'uTilt', 'uTrackWidth', 'uHeadHeight', 'uViewportSize', 'uColors', 'uRedColor', 'uHoldFlow', 'uEdgePhase'])
     this.trackProgram = compileProgram(gl, TRACK_VERTEX, TRACK_FRAGMENT, ['uTilt', 'uTrackWidth', 'uTrackGeometry', 'uColor', 'uBeatWindow'])
-    this.glowProgram = compileProgram(gl, GLOW_VERTEX, GLOW_FRAGMENT, ['uTrackWidth', 'uColor'])
     const noteGeometry = this.createNoteVao()
     this.noteVao = noteGeometry.vao
     this.noteInstances = noteGeometry.instances
     this.trackVao = this.createTrackVao()
-    const glowGeometry = this.createGlowVao()
-    this.glowVao = glowGeometry.vao
-    this.glowVerticesPerLane = glowGeometry.verticesPerLane
     this.beatVao = this.createBeatVao()
+    this.hitPass = createHitPass(gl, normalizeLaneTilt(options.laneTilt), Boolean(options.mobileWeb), cyan, purple)
     // Resizing clears the drawing buffer. Defer it to the next render so the
     // compositor can never receive a resized, not-yet-redrawn canvas.
     this.resizeObserver = new ResizeObserver(() => { this.resizePending = true })
@@ -465,68 +424,6 @@ export class PlaytestRenderer {
     return vao
   }
 
-  private createGlowVao() {
-    const gl = this.gl
-    const vertices: number[] = []
-    const curveSteps = 28
-    const blurSigma = 0.0115
-    const blurRadius = blurSigma * 3
-    const columns = 6
-    const projectX = (x: number, y: number) => 0.5 + (x - 0.5) * getPlaytestTrackScale(this.options.laneTilt, y)
-    const cubic = (a: number, b: number, c: number, d: number, t: number) => {
-      const inverse = 1 - t
-      return inverse ** 3 * a + 3 * inverse ** 2 * t * b + 3 * inverse * t ** 2 * c + t ** 3 * d
-    }
-    const coverage = [0.00135, 0.5, 0.99865, 0.99865, 0.5, 0.00135]
-
-    for (let lane = 0; lane < 4; lane++) {
-      const left = lane * 0.25
-      const right = left + 0.25
-      const middle = left + 0.125
-      const rows: Array<Array<[number, number, number]>> = []
-      const addRow = (y: number, innerLeft: number, innerRight: number) => {
-        const center = (innerLeft + innerRight) / 2
-        const leftInside = Math.min(center, innerLeft + blurRadius)
-        const rightInside = Math.max(center, innerRight - blurRadius)
-        const xs = [innerLeft - blurRadius, innerLeft, leftInside, rightInside, innerRight, innerRight + blurRadius]
-        rows.push(xs.map((x, index) => [x, y, coverage[index]]))
-      }
-
-      addRow(1, projectX(left, 1), projectX(right, 1))
-      for (let step = 0; step <= curveSteps; step++) {
-        const t = step / curveSteps
-        const y = cubic(0.86, 0.62, 0.27, 0.13, t)
-        const innerLeft = cubic(left, projectX(left, 0.62), projectX(middle - 0.045, 0.27), projectX(middle, 0.13), t)
-        const innerRight = cubic(right, projectX(right, 0.62), projectX(middle + 0.045, 0.27), projectX(middle, 0.13), t)
-        addRow(y, innerLeft, innerRight)
-      }
-
-      for (let row = 0; row < rows.length - 1; row++) {
-        for (let column = 0; column < columns - 1; column++) {
-          const topLeft = rows[row][column]
-          const topRight = rows[row][column + 1]
-          const bottomLeft = rows[row + 1][column]
-          const bottomRight = rows[row + 1][column + 1]
-          vertices.push(...topLeft, ...topRight, ...bottomLeft, ...bottomLeft, ...topRight, ...bottomRight)
-        }
-      }
-    }
-
-    const vao = gl.createVertexArray()
-    const buffer = gl.createBuffer()
-    if (!vao || !buffer) throw new Error('无法创建轨道高亮缓冲区')
-    this.buffers.push(buffer)
-    gl.bindVertexArray(vao)
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer)
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(vertices), gl.STATIC_DRAW)
-    gl.enableVertexAttribArray(0)
-    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 3 * 4, 0)
-    gl.enableVertexAttribArray(1)
-    gl.vertexAttribPointer(1, 1, gl.FLOAT, false, 3 * 4, 2 * 4)
-    gl.bindVertexArray(null)
-    return { vao, verticesPerLane: vertices.length / 3 / 4 }
-  }
-
   private createBeatVao() {
     const gl = this.gl
     const vao = gl.createVertexArray()
@@ -572,7 +469,7 @@ export class PlaytestRenderer {
     if (canvas.height !== height) canvas.height = height
     const gl = this.gl
     gl.viewport(0, 0, width, height)
-    for (const { program, uniforms } of [this.trackProgram, this.glowProgram, this.noteProgram]) {
+    for (const { program, uniforms } of [this.trackProgram, this.noteProgram]) {
       gl.useProgram(program)
       gl.uniform1f(uniforms.uTrackWidth, this.trackGeometry.halfWidth)
       if (uniforms.uTilt) gl.uniform1f(uniforms.uTilt, normalizeLaneTilt(this.options.laneTilt))
@@ -580,6 +477,10 @@ export class PlaytestRenderer {
     const { uniforms } = this.noteProgram
     gl.useProgram(this.noteProgram.program)
     gl.uniform1f(uniforms.uHorizon, this.trackGeometry.horizon)
+    const laneWidth = this.viewportWidth * this.trackGeometry.halfWidth / 4
+    const headHeight = noteHeadHeight(laneWidth, this.viewportHeight)
+    gl.uniform1f(uniforms.uHeadHeight, headHeight / this.viewportHeight)
+    if (this.hits) this.hits.padHalfHeight = headHeight / (2 * laneWidth)
     gl.uniform2f(uniforms.uViewportSize, this.viewportWidth, this.viewportHeight)
     gl.uniform4fv(uniforms.uColors, this.palette)
     gl.uniform4fv(uniforms.uRedColor, this.redColor)
@@ -618,7 +519,7 @@ export class PlaytestRenderer {
         if (this.hiddenNotes.has(note.sourceId) || (!note.visualOnly && note.sourceEndTime < time - 260 && !this.startedHolds.has(note.sourceId))) continue
         const shift = note.shift ?? 0
         const remaining = note.animation && note.kind === 'hold' && this.startedHolds.has(note.sourceId) && time > note.sourceTime
-          ? this.motionByNote.get(note.sourceId)?.motion.bounds(Math.min(time, note.sourceEndTime), note.sourceEndTime) : undefined
+          ? this.motionByNote.get(note.sourceId)?.motion.bounds(Math.max(note.sourceTime, Math.min(note.sampleTime ?? time, note.sourceEndTime)), note.sourceEndTime) : undefined
         write(note.lane); write((remaining?.head ?? note.head ?? note.time) + shift); write((remaining?.high ?? note.endTime ?? note.time) + (note.tailExtension ?? 0) + shift)
         write(note.kind === 'hold' ? (note.head === undefined ? 1 : ANIMATED_HOLD) : 0)
         write(note.red ? 4 : note.lane); write(this.activeHolds.has(note.sourceId) ? ACTIVE_HOLD : 0)
@@ -660,19 +561,6 @@ export class PlaytestRenderer {
     gl.uniform1f(uniforms.uTrackGeometry, 2)
     gl.drawArrays(gl.TRIANGLES, 0, TRACK_FILL_VERTICES)
     this.drawCalls++
-  }
-
-  private drawLaneGlows(lanes: Iterable<number>) {
-    const gl = this.gl
-    const { program, uniforms } = this.glowProgram
-    gl.useProgram(program)
-    gl.bindVertexArray(this.glowVao)
-    for (const lane of lanes) {
-      const color = LANE_GLOW_COLORS[lane]
-      gl.uniform3f(uniforms.uColor, color[0], color[1], color[2])
-      gl.drawArrays(gl.TRIANGLES, lane * this.glowVerticesPerLane, this.glowVerticesPerLane)
-      this.drawCalls++
-    }
   }
 
   private drawTrackBoundaries() {
@@ -717,6 +605,10 @@ export class PlaytestRenderer {
     gl.bindVertexArray(this.noteVao)
     gl.uniform1f(uniforms.uTime, position)
     gl.uniform1f(uniforms.uRealTime, time)
+    // Chart time freezes on pause and follows the selected playback rate.
+    gl.uniform1f(uniforms.uEdgePhase, this.hits && !this.hits.reduced ? (time % HOLD_EDGE_PERIOD_MS) / HOLD_EDGE_PERIOD_MS : -1)
+    if (this.hits) gl.uniform4fv(uniforms.uHoldFlow, this.hits.holdFlow)
+    else gl.uniform4f(uniforms.uHoldFlow, -1, -1, -1, -1)
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, count)
     this.drawCalls++
   }
@@ -756,7 +648,6 @@ export class PlaytestRenderer {
     this.drawCalls = 0
     if (this.notePassPending) {
       this.notePassPending = false
-      this.drawLaneGlows([0])
       if (!this.visibleCount && this.notes.length) {
         // Exercise the first instanced draw while the track is empty. The
         // clear below discards the sample before the frame is presented.
@@ -773,10 +664,12 @@ export class PlaytestRenderer {
     }
     gl.clear(gl.COLOR_BUFFER_BIT)
     this.drawTrack()
-    if (this.pressedLanes.size) this.drawLaneGlows(this.pressedLanes)
     this.drawTrackBoundaries()
     this.drawBeats(position)
+    const laneWidth = this.trackGeometry.halfWidth / 4
+    if (this.hitPass?.draw(now, laneWidth, laneWidth * this.viewportWidth / this.viewportHeight, 0, this.pressedMask, true)) this.drawCalls++
     this.drawNotes(time, position, this.visibleCount)
+    if (this.hitPass?.drawForeground()) this.drawCalls++
     gl.bindVertexArray(null)
 
     this.statsFrames++
@@ -797,7 +690,7 @@ export class PlaytestRenderer {
       const previousRenderScale = this.renderScale
       if (this.slowWindows >= 2 && this.renderScale > 0.72) { this.renderScale = Math.max(0.72, this.renderScale - 0.1); this.slowWindows = 0 }
       if (this.fastWindows >= 5 && this.renderScale < 1) { this.renderScale = Math.min(1, this.renderScale + 0.05); this.fastWindows = 0 }
-      this.options.onStats({ fps, backend: 'WebGL2', renderScale: this.renderScale, notes: this.visibleCount, drawCalls: this.drawCalls, frameTimeP95, frameTimeMax, longFramePercent, clockStalls: this.clockStalls })
+      this.options.onStats?.({ fps, backend: 'WebGL2', renderScale: this.renderScale, notes: this.visibleCount, drawCalls: this.drawCalls, frameTimeP95, frameTimeMax, longFramePercent, clockStalls: this.clockStalls })
       if (this.renderScale !== previousRenderScale) {
         this.resizePending = true
         trace?.mark('render-scale', this.renderScale)
@@ -834,8 +727,11 @@ export class PlaytestRenderer {
   }
 
   setLanePressed(lane: number, pressed: boolean) {
-    if (pressed) this.pressedLanes.add(lane)
-    else this.pressedLanes.delete(lane)
+    if (pressed) this.pressedMask |= 1 << lane
+    else if (this.pressedMask & (1 << lane)) {
+      this.pressedMask &= ~(1 << lane)
+      this.hits?.releaseKey(lane)
+    }
   }
 
   setHoldActive(id: string, active: boolean) {
@@ -851,11 +747,12 @@ export class PlaytestRenderer {
     this.options.openingTrace?.mark('renderer-reset', time)
     this.lastTime = time
     this.lastRenderTime = time
+    this.hits?.reset()
     this.hiddenNotes.clear()
     this.hitImages.clear()
     this.startedHolds.clear()
     this.activeHolds.clear()
-    this.pressedLanes.clear()
+    this.pressedMask = 0
     this.autoPlayedNotes.clear()
   }
 
@@ -863,8 +760,9 @@ export class PlaytestRenderer {
     cancelAnimationFrame(this.frame)
     this.resizeObserver.disconnect()
     const gl = this.gl
-    for (const vao of [this.noteVao, this.trackVao, this.glowVao, this.beatVao]) gl.deleteVertexArray(vao)
+    this.hitPass?.destroy()
+    for (const vao of [this.noteVao, this.trackVao, this.beatVao]) gl.deleteVertexArray(vao)
     for (const buffer of this.buffers) gl.deleteBuffer(buffer)
-    for (const { program } of [this.noteProgram, this.trackProgram, this.glowProgram]) gl.deleteProgram(program)
+    for (const { program } of [this.noteProgram, this.trackProgram]) gl.deleteProgram(program)
   }
 }

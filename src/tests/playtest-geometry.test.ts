@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  getPlaytestHorizon, getPlaytestLaneCenterPercent, getPlaytestLanePositionPercent,
+  judgmentGrid, getPlaytestHorizon, getPlaytestLaneCenterPercent, getPlaytestLanePositionPercent,
   getPlaytestTrackHalfWidth, getPlaytestViewportGeometry, JUDGMENT_LINE_Y, resolvePlaytestTrackLayout, TOUCH_LANE_START_Y,
 } from '@/features/playtest/playtestGeometry'
 
@@ -46,11 +46,11 @@ describe('playtest perspective compensation', () => {
     expect(tall.horizon / short.horizon).toBeCloseTo(1.5)
   })
 
-  it('widens the landscape track while retaining all four touch lanes inside the stage', () => {
+  it('limits the landscape track by viewport height and keeps touch lanes inside the stage', () => {
     const width = 932
     const height = 390
     const { halfWidth } = getPlaytestViewportGeometry('tilted', 45, 7, width, height)
-    expect(halfWidth * width).toBeCloseTo(741)
+    expect(halfWidth * width).toBeCloseTo(507)
     expect(getPlaytestLanePositionPercent(0, 45, 1, halfWidth)).toBeGreaterThan(0)
     expect(getPlaytestLanePositionPercent(4, 45, 1, halfWidth)).toBeLessThan(100)
   })
@@ -74,4 +74,25 @@ describe('playtest perspective compensation', () => {
     expect(portraitEdge(TOUCH_LANE_START_Y)).toBe(0)
     expect(portraitEdge(1)).toBe(portraitEdge(TOUCH_LANE_START_Y))
   })
+})
+
+it.each([
+  ['portrait', 390, 844, 0],
+  ['compact', 1440, 900, 0],
+  ['tilted', 844, 390, 22],
+  ['tilted', 1920, 1080, 45],
+] as const)('aligns all four judgment cells on %s at %i px', (layout, width, height, tilt) => {
+  const { halfWidth } = getPlaytestViewportGeometry(layout, tilt, 7, width, height)
+  const grid = judgmentGrid(width, height, halfWidth, tilt)
+  expect(grid.height).toBeCloseTo(Math.min(48, height * .07, Math.max(10, width * halfWidth / 4 * .86 * .27)))
+  if (tilt) expect(grid.top[0]).toBeGreaterThan(grid.bottom[0])
+  else expect(grid.top).toEqual(grid.bottom)
+  for (let i = 0; i <= 4; i++) {
+    expect((grid.top[i] + grid.bottom[i]) / 2).toBeCloseTo(
+      width * getPlaytestLanePositionPercent(i, tilt, JUDGMENT_LINE_Y, halfWidth) / 100)
+  }
+})
+
+it.each([[1717,1025], [1920,1080], [3440,1440]])('caps tilted judgment width on %i by %i desktops', (w,h) => {
+  expect(getPlaytestViewportGeometry('tilted',45,7,w,h).halfWidth*w).toBeCloseTo(1080)
 })

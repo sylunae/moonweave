@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, FileUp, Library, Plus, Trash2, Volume2, VolumeX } from 'lucide-react'
+import { ArrowLeft, FileUp, Library, Plus, Trash2 } from 'lucide-react'
 import { navigate } from '@/app/navigation'
 import { useMobileBack } from '@/app/mobileBack'
 import { useI18n } from '@/app/i18n'
 import { useSound } from '@/app/sound'
 import { LibraryMenu } from '@/components/LibraryMenu'
 import { AppScreen } from '@/components/layout/AppScreen'
-import { ClickParticles, GameButton, GameSearch, GameTabs } from '@/components/ui/game-controls'
+import { ClickParticles, GameButton, GameSearch, GameTabs, GameToolbar } from '@/components/ui/game-controls'
 import { HoldConfirm } from '@/components/ui/hold-confirm'
 import { GameSelect } from '@/components/ui/game-select'
 import { LibraryAtmosphere } from '@/features/chart/LibraryAtmosphere'
+import { useMusicPreview } from '@/app/AppMusic'
 import { AlertDialog, AlertDialogContent, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogCancel } from '@/components/ui/alert-dialog'
 import { useChart } from '@/features/chart/ChartProvider'
 import type { Chart } from '@/features/chart/types'
@@ -71,6 +72,7 @@ export default function ChartManagementPage() {
   const tracks = useMemo(() => activeChart ? chartTracks(activeChart) : [], [activeChart])
   const trackLabel = (track: Chart, index: number) => chartTrackLabel(track, text(`谱面 ${index + 1}`, `Chart ${index + 1}`))
   const previewing = !!preview && preview.id === id && preview.trackId === trackId
+  useMusicPreview(previewing)
   useMobileBack(Boolean(mobileDetail && item && window.matchMedia?.('(max-width: 760px)').matches), () => setMobileDetail(false))
   useMobileBack(previewing, closePreview)
   useMobileBack(searchFocused, () => search.current?.blur())
@@ -175,24 +177,22 @@ export default function ChartManagementPage() {
     } catch (e) { showToast(String(e)); return false }
   }
   const visibleCount = Math.max(limit,index+1)
-  return <AppScreen ref={screen} className="chart-management-page" style={{ "--beat": `${60 / (activeChart?.bpm || 120)}s` } as React.CSSProperties} data-detail={mobileDetail && !!item} data-previewing={previewing}>
+  return <AppScreen ref={screen} className="chart-management-page game-catalog" style={{ "--beat": `${60 / (activeChart?.bpm || 120)}s` } as React.CSSProperties} data-detail={mobileDetail && !!item} data-previewing={previewing}>
     <LibraryAtmosphere />
-    <header className="game-page-toolbar"><h1><i aria-hidden />{appConfig.navigation.manage.label[language]}<small>{api.charts.length}</small></h1>
+    <GameToolbar title={appConfig.navigation.manage.label[language]} count={api.charts.length} onMessage={showToast}
+      actions={<>
+        <GameButton disabled={!api.libraryReady || busy} onClick={() => importChart()}><FileUp/>{text('导入谱面','Import')}</GameButton>
+        <GameButton className="primary" disabled={!api.libraryReady || busy} onClick={() => setForm('new')}><Plus/>{text('新建曲目','New song')}</GameButton>
+        <LibraryMenu onStorage={() => void run(api.revealLibrary)}
+          onImportWithMedia={!window.moonweave && api.libraryReady ? () => importChart(true) : undefined} />
+      </>}>
       <GameSearch ref={search} value={query} placeholder={text('搜索标题、曲师','Search titles and artists')} onFocus={() => setSearchFocused(true)} onBlur={() => setSearchFocused(false)} onChange={e => { setQuery(e.target.value); setLimit(60); setMobileDetail(false); closePreview() }} />
       <GameTabs label={text('状态筛选','Status filter')} value={filter} options={Object.entries(statuses).map(([value,label]) => ({value,label,count:value === 'all' ? api.charts.length : api.charts.filter(i => i.library.status === value).length}))} onChange={v => {setFilter(v); setLimit(60); setMobileDetail(false);closePreview()}} />
       <GameSelect label={text('排序','Sort')} value={sort} onValueChange={setSort} options={[
         ['date',text('最近编辑','Last edited')], ['title',text('标题','Title')],
         ['notes',text('物量','Note count')],
       ]} />
-      <div className="library-tools"><GameButton size="icon" aria-label={text('音效开关','Toggle sound')} aria-pressed={sound.enabled} onClick={() => {
-          sound.toggle()
-          showToast(sound.enabled ? text('声音已关闭','Sound off') : text('声音已开启','Sound on'))
-        }}>{sound.enabled ? <Volume2/> : <VolumeX/>}</GameButton>
-        <GameButton disabled={!api.libraryReady || busy} onClick={() => importChart()}><FileUp/>{text('导入谱面','Import')}</GameButton>
-        <GameButton className="primary" disabled={!api.libraryReady || busy} onClick={() => setForm('new')}><Plus/>{text('新建曲目','New song')}</GameButton>
-        <LibraryMenu onStorage={() => void run(api.revealLibrary)}
-          onImportWithMedia={!window.moonweave && api.libraryReady ? () => importChart(true) : undefined} /></div>
-    </header>
+    </GameToolbar>
     <div className="library-stage">
       <div className="chart-library-list" data-scroll-region ref={list} role="listbox" aria-label={text('谱面列表','Chart list')} onScroll={e => {const el=e.currentTarget; if(el.scrollTop+el.clientHeight>el.scrollHeight-240 && limit<items.length)setLimit(limit+60)}}>
         {items.slice(0,visibleCount).map((c,i) => <ChartCard key={c.id} item={c} index={i} distance={Math.abs(i-index)} query={query.trim()} status={statuses[c.library.status]} onSelect={() => { if (!lock.current) select(c.id) }} onOpen={() => open('editor',c.id)} />)}

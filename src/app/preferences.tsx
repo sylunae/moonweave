@@ -1,3 +1,5 @@
+import { defaultHitVolume, normalizeHitVolume } from '@/features/playtest/hitVolume'
+import { setFrameRateLimit, type FrameRateLimit } from './frameRate'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { accessibleForeground, defaultThemePalettes, normalizeThemePalettes, themeColorFields, themeCssVariables, type ThemePalettes } from './theme'
 import { defaultThemeMode, documentLanguage, getStartupLanguage, PREFERENCES_STORAGE_KEY, readStoredPreferences, resolveTheme, type Language, type ThemeMode } from './startupPreferences'
@@ -5,8 +7,14 @@ import { defaultThemeMode, documentLanguage, getStartupLanguage, PREFERENCES_STO
 export type { Language, ThemeMode } from './startupPreferences'
 export type TimingWindow = 'strict' | 'standard' | 'relaxed'
 
+export const hitSoundIds = ['A', 'B', 'E', 'G'] as const
+export type HitSoundId = typeof hitSoundIds[number]
+
 export interface Preferences {
+  hitSoundVolume: number
+  hitSound: HitSoundId
   schemaVersion: 0 | 1
+  frameRateLimit: FrameRateLimit
   language: Language
   theme: ThemeMode
   sidebarWidth: number
@@ -37,11 +45,14 @@ export const EDITOR_LANE_WIDTH = { min: 240, max: 960, default: 640, step: 4 } a
 
 export const defaultPreferences: Preferences = {
   schemaVersion: 1,
+  frameRateLimit: 'unlimited',
   language: 'zh',
   theme: defaultThemeMode,
   sidebarWidth: 252,
   sidebarCollapsed: false,
   reduceMotion: false,
+  hitSoundVolume: defaultHitVolume,
+  hitSound: 'A',
   playKeys: ['D', 'F', 'J', 'K'],
   noteScrollSpeed: 8,
   trackBackgroundBlur: true,
@@ -62,6 +73,9 @@ export function normalizePreferences(input: unknown): Preferences {
   if (!input || typeof input !== 'object') return defaultPreferences
   const value = input as Partial<Preferences>
   const theme = value.theme === 'light' || value.theme === 'dark' || value.theme === 'system' ? value.theme : defaultPreferences.theme
+  const frameRateLimit = value.frameRateLimit === 60 || value.frameRateLimit === 120 || value.frameRateLimit === 'unlimited'
+    ? value.frameRateLimit
+    : defaultPreferences.frameRateLimit
   const language = value.language === 'en' ? 'en' : 'zh'
   const sidebarWidth = typeof value.sidebarWidth === 'number' && Number.isFinite(value.sidebarWidth)
     ? Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, value.sidebarWidth))
@@ -92,11 +106,14 @@ export function normalizePreferences(input: unknown): Preferences {
   const editorLaneWidthPx = Math.min(EDITOR_LANE_WIDTH.max, Math.max(EDITOR_LANE_WIDTH.min, Math.round(width / EDITOR_LANE_WIDTH.step) * EDITOR_LANE_WIDTH.step))
   return {
     schemaVersion: value.schemaVersion === 1 ? 1 : 0,
+    frameRateLimit,
     language,
     theme,
     sidebarWidth,
     sidebarCollapsed: Boolean(value.sidebarCollapsed),
     reduceMotion: Boolean(value.reduceMotion),
+    hitSoundVolume: normalizeHitVolume(value.hitSoundVolume),
+    hitSound: hitSoundIds.find(id => id === value.hitSound) ?? defaultPreferences.hitSound,
     playKeys,
     noteScrollSpeed,
     trackBackgroundBlur: typeof value.trackBackgroundBlur === 'boolean' ? value.trackBackgroundBlur : defaultPreferences.trackBackgroundBlur,
@@ -182,6 +199,10 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
   useEffect(() => {
     document.documentElement.lang = documentLanguage(preferences.language)
   }, [preferences.language])
+
+  useEffect(() => {
+    setFrameRateLimit(preferences.frameRateLimit)
+  }, [preferences.frameRateLimit])
 
   useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')

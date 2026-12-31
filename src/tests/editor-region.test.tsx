@@ -253,6 +253,24 @@ it('keeps HOLD after keyboard deletion, region deletion and exiting the delete t
   expect(button('NOTE').getAttribute('aria-pressed')).toBe('true')
 })
 
+it('restores the selected subdivision when the editor remounts after playtesting', async () => {
+  const chart = normalizeChart({ bpm: 120, duration: 5000, notes })
+  let playtestSubdivision: number | undefined
+  useEditorChart = () => ({
+    chart, currentTime: 1000, activeChartId: 'chart', commitEdit: vi.fn(),
+    setCurrentTime: vi.fn(), setImprovising: vi.fn(), playtestSubdivision,
+    setPlaytestSubdivision: (value: number) => { playtestSubdivision = value },
+  })
+  const mount = () => act(async () => root.render(<TooltipProvider><ChartEditorPage /></TooltipProvider>))
+  await mount()
+  fireEvent.keyDown(document.body, { code: 'BracketRight' })
+  fireEvent.keyDown(document.body, { code: 'KeyP' })
+  fireEvent.click(within(document.body).getByText('Start at current position'))
+  await act(async () => root.render(null))
+  await mount()
+  expect(element.querySelector('.snap-value')?.textContent).toBe('Snap 1/6')
+})
+
 async function renderKeyboardEditor(initial: Chart) {
   let chart = initial
   const togglePlay = vi.fn()
@@ -372,6 +390,22 @@ it('reserves the action rail for shared tools and navigates a searchable effects
   expect(page.getByText('No speed effects')).toBeTruthy()
   fireEvent.click(page.getByRole('button', { name: 'All effects' }))
   expect(page.getByRole('button', { name: 'Track shake' })).toBeTruthy()
+})
+
+it('isolates playing lane sway from the scroll container in both directions', async () => {
+  const chart = normalizeChart({ effects: [{ id: 'sway', type: 'trackShake', time: 1000, preset: 'sway', strength: 100 }] })
+  for (const time of [999, 1000, 1051, 1205]) {
+    await act(async () => root.render(<ChartEditor chart={chart} currentTime={time} subdivision={4} tool="note"
+      holdStart={null} selectedIds={new Set()} region={null} isPlaying
+      onSeek={vi.fn()} onNotesChange={onNotesChange} onHoldStart={vi.fn()} onSelectionChange={onSelectionChange}
+      onRegionLine={onRegionLine} onTempoLine={vi.fn()} onEffectLine={vi.fn()} onEffectEdit={vi.fn()} onZoomChange={vi.fn()} />))
+    const clip = element.querySelector<HTMLElement>('.editor-track-space > .editor-shake-clip')!
+    const lane = clip.querySelector<HTMLElement>('.lane-editor')!
+    expect(clip.style.transform).toBe('')
+    if (time === 1000) expect(lane.style.transform).toBe('translate3d(18.00px,0.00px,0)')
+    else if (time === 1051) expect(lane.style.transform).toMatch(/^translate3d\(-[\d.]+px,0\.00px,0\)$/)
+    else expect(lane.style.transform).toBe('')
+  }
 })
 
 it('copies a shake on a note, pastes repeatedly and edits a marker independently', async () => {

@@ -38,14 +38,22 @@ export function mapChartSelection(selection: ChartClipboard, targetId: string, t
     time: mapTime(item.time),
     ...(item.endTime === undefined ? {} : { endTime: mapTime(item.endTime) }),
   })
+  const shift = acrossSongs ? beatOffset : beatAtTime(target, start) - beatAtTime(target, selection.anchorTime)
+  const schedules = new Map<number[][], number[][]>()
   const notes = selection.notes.map((original) => {
     const note = place(original)
-    if (!acrossSongs || !note.animation) return note
+    if (!note.animation || (!acrossSongs && !note.animation.keys.visualBeat && !note.animation.refresh)) return note
+    const refresh = note.animation.refresh
+    if (refresh && !schedules.has(refresh)) schedules.set(refresh, refresh.map(points => points.map(at => at + shift)))
     const keys = { ...note.animation.keys }
     for (const channel of motionChannels) {
-      if (!isHitChannel(channel) && keys[channel]) keys[channel] = keys[channel].map((frame) => ({ ...frame, at: frame.at + beatOffset }))
+      if (channel === 'visualBeat' && keys.visualBeat) {
+        keys.visualBeat = keys.visualBeat.map(frame => ({ ...frame, at: frame.at + shift, value: frame.value + shift }))
+      } else if (acrossSongs && !isHitChannel(channel) && keys[channel]) {
+        keys[channel] = keys[channel].map(frame => ({ ...frame, at: frame.at + beatOffset }))
+      }
     }
-    return { ...note, animation: { ...note.animation, keys } }
+    return { ...note, animation: { ...note.animation, keys, ...(refresh && { refresh: schedules.get(refresh) }) } }
   })
   const effects = selection.effects.map(place)
   if ([...notes, ...effects].some(({ time, endTime = time }) => time < 0 || time > target.duration || endTime > target.duration)) return null

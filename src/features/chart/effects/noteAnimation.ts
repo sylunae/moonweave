@@ -1,6 +1,8 @@
-export const motionChannels = ['speed', 'screenY', 'offset', 'opacity', 'hitOffset', 'hitOpacity'] as const
+import { normalizeRefresh, type RefreshSchedule } from './positionRefresh'
+
+export const motionChannels = ['visualBeat', 'speed', 'screenY', 'offset', 'opacity', 'hitOffset', 'hitOpacity'] as const
 export type MotionChannel = typeof motionChannels[number]
-export const motionCurves = ['step', 'linear', 'smooth', 'easeOut'] as const
+export const motionCurves = ['step', 'linear', 'smooth', 'easeOut', 'easeIn', 'cubicIn'] as const
 export type Interpolation = typeof motionCurves[number]
 export interface MotionKey {
   /** Zero-based chart beat, or milliseconds since a successful hit for hit channels. */
@@ -9,6 +11,7 @@ export interface MotionKey {
   curve: Interpolation
 }
 export interface NoteAnimation {
+  refresh?: RefreshSchedule
   independent?: boolean
   speed: number
   keys: Partial<Record<MotionChannel, MotionKey[]>>
@@ -37,13 +40,14 @@ export function motionPreset(preset: MotionPreset, beat: number): NoteAnimation 
   }
 }
 export const motionLimits: Record<MotionChannel, readonly [number, number]> = {
+  visualBeat: [-Infinity, Infinity],
   speed: [-10, 10], screenY: [0, 100], offset: [-200, 200], opacity: [0, 100], hitOffset: [-200, 200], hitOpacity: [0, 100],
 }
 export function validMotionValue(channel: MotionChannel, value: number) {
   const [min, max] = motionLimits[channel]
   return Number.isFinite(value) && value >= min && value <= max
 }
-export function normalizeNoteAnimation(input: unknown): NoteAnimation | undefined {
+export function normalizeNoteAnimation(input: unknown, schedules?: Map<RefreshSchedule, RefreshSchedule>): NoteAnimation | undefined {
   if (!input || typeof input !== 'object') return
   const animation = input as Partial<NoteAnimation>
   if (typeof animation.speed !== 'number' || !validMotionValue('speed', animation.speed)) return
@@ -59,7 +63,9 @@ export function normalizeNoteAnimation(input: unknown): NoteAnimation | undefine
     }
     if (byTime.size) keys[channel] = [...byTime.values()].sort((a, b) => a.at - b.at)
   }
-  return { speed: animation.speed, keys, ...(animation.independent === true && { independent: true }) }
+  const refresh = animation.refresh && (schedules?.get(animation.refresh) ?? normalizeRefresh(animation.refresh))
+  if (animation.refresh && refresh) schedules?.set(animation.refresh, refresh)
+  return { speed: animation.speed, keys, ...(refresh?.length && { refresh }), ...(animation.independent === true && { independent: true }) }
 }
 
 /** A key's curve controls the interval leading to the following key. */
@@ -74,6 +80,8 @@ export function motionValue(keys: MotionKey[] | undefined, at: number, fallback:
   const left = keys[lo - 1], right = keys[lo]
   if (!right || left.curve === 'step') return left.value
   const t = (at - left.at) / (right.at - left.at)
-  const progress = left.curve === 'easeOut' ? 1 - (1 - t) ** 3 : left.curve === 'smooth' ? t * t * (3 - 2 * t) : t
+  const progress = left.curve === 'easeIn' ? t * t
+    : left.curve === 'cubicIn' ? t ** 3
+    : left.curve === 'easeOut' ? 1 - (1 - t) ** 3 : left.curve === 'smooth' ? t * t * (3 - 2 * t) : t
   return left.value + (right.value - left.value) * progress
 }

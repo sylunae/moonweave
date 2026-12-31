@@ -17,6 +17,7 @@ vi.mock('@/pages/PlaytestPage', () => ({
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/')
+  vi.stubGlobal('Audio', class { play = async () => {} })
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ language: 'zh' }), setItem: vi.fn() })
@@ -43,7 +44,7 @@ describe('application navigation', () => {
     expect(Object.values(appConfig.navigation).map((item) => item.label.zh)).toEqual(['头像', '谱面', '社区', '设置'])
   })
 
-  it('opens the empty destinations and exposes settings as a page', async () => {
+  it('opens the profile, community catalog and settings as pages', async () => {
     renderApp()
     const nav = screen.getByRole('navigation', { name: '主导航' })
 
@@ -52,7 +53,8 @@ describe('application navigation', () => {
     expect(within(nav).getByRole('button', { name: '头像', current: 'page' })).toBeTruthy()
 
     fireEvent.click(within(nav).getByRole('button', { name: '社区' }))
-    expect((await screen.findByRole('region', { name: '社区' })).childElementCount).toBe(0)
+    const community = within(await screen.findByRole('region', { name: '社区' }))
+    expect(community.getByRole('searchbox')).toBeTruthy()
 
     fireEvent.click(within(nav).getByRole('button', { name: '设置' }))
     expect(await screen.findByRole('heading', { name: '设置' })).toBeTruthy()
@@ -78,6 +80,38 @@ describe('application navigation', () => {
     expect(modules.getByRole('button', { name: '外观', current: 'location' })).toBeTruthy()
     fireEvent.scroll(scroll, { target: { scrollTop: 1500 } })
     expect(modules.getByRole('button', { name: '关于', current: 'location' })).toBeTruthy()
+  })
+
+  it('navigates, searches and switches expanded community covers', async () => {
+    window.history.replaceState(null, '', '/?page=community')
+    renderApp()
+    const community = within(await screen.findByRole('region', { name: '社区' }))
+    expect(community.getByText('上传谱面').closest('button')!.hasAttribute('disabled')).toBe(true)
+    const cover = community.getByText('12 版').closest('button')!
+    expect(cover.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.keyDown(window, { key: '/' })
+    expect(document.activeElement).toBe(community.getByRole('searchbox'))
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    cover.focus()
+    fireEvent.keyDown(cover, { key: 'ArrowRight' })
+    expect(document.activeElement).toBe(community.getByText('Cybernetic Vampire').closest('button'))
+    fireEvent.click(cover)
+    expect(community.getByText('Moonfall')).toBeTruthy()
+    expect(community.getByText('Short Edit')).toBeTruthy()
+    const search = community.getByRole('searchbox')
+    fireEvent.change(search, { target: { value: '414 short kite' } })
+    expect(community.getByText('Burst')).toBeTruthy()
+    expect(community.queryByText('Moonfall')).toBeNull()
+    expect(community.queryByText('Marathon')).toBeNull()
+    fireEvent.change(search, { target: { value: '' } })
+    fireEvent.click(community.getByRole('radio', { name: /已下载/ }))
+    expect(community.queryByText('Moonfall')).toBeNull()
+    expect(community.getByText('High Tide')).toBeTruthy()
+    fireEvent.click(community.getAllByText('Field of hopes and dreams')[0].closest('button')!)
+    expect(community.queryByText('High Tide')).toBeNull()
+    expect(community.getByText('Encore')).toBeTruthy()
+    fireEvent.click(community.getAllByText('Field of hopes and dreams')[0].closest('button')!)
+    expect(community.queryByText('Encore')).toBeNull()
   })
 
   it('returns from play settings to the same paused session', async () => {

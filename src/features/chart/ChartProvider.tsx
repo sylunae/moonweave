@@ -1,4 +1,5 @@
 import { libraryMetadata } from './libraryMetadata'
+import type { Subdivision } from './EditorControls'
 import { activeTrackId, addTrack, removeTrack, selectTrack, totalNotes } from './chartTracks'
 import { GameToast } from '@/components/ui/game-controls'
 import { editSnapshot, restoreEdit, type EditSnapshot } from './editHistory'
@@ -49,6 +50,8 @@ const webSummary = (id: string, chart: Chart, updatedAt: number, coverUrl = ''):
 interface ChartContextValue {
   chart: Chart
   improvising: boolean
+  playtestSubdivision: Subdivision | undefined
+  setPlaytestSubdivision(value: Subdivision): void
   setImprovising(value: boolean): void
   setChart: React.Dispatch<React.SetStateAction<Chart>>
   activeChartId: string
@@ -112,6 +115,7 @@ function chooseLocalFiles(accept: string, multiple = false) {
 export function ChartProvider({ children }: { children: React.ReactNode }) {
   const { setPreferences } = usePreferences()
   const [improvising, setImprovising] = useState(false)
+  const [playtestSubdivision, setPlaytestSubdivision] = useState<Subdivision>()
   const [chart, setChart] = useState<Chart>(freshChart)
   const [activeChartId, setActiveChartId] = useState('')
   const [charts, setCharts] = useState<ChartLibraryItem[]>([])
@@ -214,6 +218,7 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     setBackgroundUrl(url)
   }, [])
   const resetSession = useCallback((loaded: Chart, url = '', background = '', cover = '') => {
+    setPlaytestSubdivision(undefined)
     audioImportSequence.current += 1; setBpmRequest(null)
     stopPlayback(); chartRef.current = loaded; setChart(loaded); historyRef.current = []; futureRef.current = []; setHistory([]); setFuture([]); setCurrentTimeState(0)
     replaceAudioUrl(url, url.startsWith('blob:')); replaceBackgroundUrl(background, background.startsWith('blob:')); setCoverUrl(cover)
@@ -907,11 +912,12 @@ export function ChartProvider({ children }: { children: React.ReactNode }) {
     webCoverUrlsRef.current.clear()
   }, [])
   const value = useMemo<ChartContextValue>(() => ({
+    playtestSubdivision, setPlaytestSubdivision,
     improvising, setImprovising, chart, setChart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, audioRef, downloadEditorTrace, editorOutput: preparedAudioRef.current?.output?.active ? preparedAudioRef.current.output : undefined, currentTime, isPlaying,
     historyLength: history.length, futureLength: future.length, toast,
     detectCurrentBpm, detectingBpm: Boolean(bpmRequest),
     setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast,
-  }), [downloadEditorTrace, improvising, chart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, currentTime, isPlaying, history.length, future.length, toast, detectCurrentBpm, bpmRequest, setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast])
+  }), [downloadEditorTrace, improvising, playtestSubdivision, chart, activeChartId, charts, libraryReady, storageStatus, audioUrl, backgroundUrl, coverUrl, currentTime, isPlaying, history.length, future.length, toast, detectCurrentBpm, bpmRequest, setCurrentTime, setPlaybackRate, commitNotes, commitEdit, importNotes, undo, redo, chooseAudio, chooseBackground, removeBackground, chooseCover, removeCover, flushActiveChart, importChart, exportChart, createChart, inspectAudio, inspectChart, saveChartInfo, duplicateChart, selectChart, addChartTrack, deleteChartTrack, deleteChart, revealLibrary, togglePlay, showToast])
   return <ChartContext.Provider value={value}>
     <audio ref={audioRef} src={audioUrl || undefined} preload="auto" onLoadedMetadata={(event) => {
       if (event.currentTarget.currentSrc === preparedAudioRef.current?.url) return

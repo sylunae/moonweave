@@ -1,11 +1,35 @@
 import { useEffect, useLayoutEffect, useRef, type ComponentProps, type ReactNode } from 'react'
-import { Search } from 'lucide-react'
+import { useI18n } from '@/app/i18n'
+import { useSound } from '@/app/sound'
+import { Search, Volume2, VolumeX } from 'lucide-react'
 import { Button } from './button'
 import { Input } from './input'
 import { ToggleGroup, ToggleGroupItem } from './toggle-group'
 
 export function GameButton({ className = '', ...props }: ComponentProps<typeof Button>) {
   return <Button variant="outline" className={`game-button ${className}`} {...props} />
+}
+
+export function GameToolbar({ title, count, children, actions, onMessage }: {
+  title: string
+  count: number
+  children: ReactNode
+  actions: ReactNode
+  onMessage?: (message: string) => void
+}) {
+  const sound = useSound()
+  const { text } = useI18n()
+  return <header className="game-page-toolbar">
+    <h1><i aria-hidden />{title}<small>{count}</small></h1>
+    {children}
+    <div className="library-tools">
+      <GameButton size="icon" aria-label={text('音效开关','Toggle sound')} aria-pressed={sound.enabled} onClick={() => {
+        sound.toggle()
+        onMessage?.(sound.enabled ? text('声音已关闭','Sound off') : text('声音已开启','Sound on'))
+      }}>{sound.enabled ? <Volume2/> : <VolumeX/>}</GameButton>
+      {actions}
+    </div>
+  </header>
 }
 
 export function GameSearch({ placeholder, ...props }: ComponentProps<typeof Input>) {

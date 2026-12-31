@@ -75,6 +75,7 @@ const playCopyConfirmation = () => {
 export default function ChartEditorPage() {
   const { text } = useI18n()
   const {
+    playtestSubdivision, setPlaytestSubdivision,
     chart, setChart, setImprovising, commitEdit, activeChartId, storageStatus, audioRef, editorOutput, downloadEditorTrace, audioUrl, backgroundUrl, coverUrl, currentTime, setCurrentTime, setPlaybackRate,
     isPlaying, historyLength, futureLength, commitNotes, undo, redo, flushActiveChart, togglePlay,
     chooseAudio, detectCurrentBpm, detectingBpm, chooseBackground, removeBackground, chooseCover, removeCover, showToast,
@@ -91,7 +92,7 @@ export default function ChartEditorPage() {
     playbackLifetime.current = controller
     return () => controller.abort()
   }, [])
-  const [subdivision, setSubdivision] = useState<Subdivision>(4)
+  const [subdivision, setSubdivision] = useState<Subdivision>(playtestSubdivision ?? 4)
   const toggleEditorPlay = useCallback(() => {
     editorRef.current?.flushSeek()
     return togglePlay(playbackRate, subdivision, playbackLifetime.current?.signal)
@@ -328,9 +329,10 @@ export default function ChartEditorPage() {
     if (isPlaying) await togglePlay(playbackRate, subdivision)
     setCurrentTime(fromStart ? 0 : pendingTime ?? currentTime)
     setImprovising(improvise)
+    setPlaytestSubdivision(subdivision)
     setOpenSheet(null)
     navigate('playtest')
-  }, [currentTime, isPlaying, playbackRate, setCurrentTime, setImprovising, subdivision, togglePlay])
+  }, [currentTime, isPlaying, playbackRate, setCurrentTime, setImprovising, setPlaytestSubdivision, subdivision, togglePlay])
 
   const rateIndex = PLAYBACK_RATES.findIndex(rate => rate === playbackRate)
   const changeRate = (rate: number) => {

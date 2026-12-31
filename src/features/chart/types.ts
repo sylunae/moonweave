@@ -2,6 +2,7 @@ import { normalizeEffects, type ChartEffect } from './effects/scrollSpeed'
 import { libraryMetadata } from './libraryMetadata'
 import { currentText } from '../../app/currentText'
 import { normalizeNoteAnimation, type NoteAnimation } from './effects/noteAnimation'
+import { unpackRefresh } from './refreshStorage'
 
 export type NoteKind = 'note' | 'hold'
 export type ToolMode = NoteKind | 'delete' | 'region' | 'tempo' | 'effect' | 'shake'
@@ -88,6 +89,7 @@ function trackMetadata({ difficultyName, level }: TrackInput) {
 type TrackInput = Partial<ChartTrack> & { animations?: unknown }
 
 function normalizeTrack(value: TrackInput): ChartTrack {
+  const schedules = new Map<number[][], number[][]>()
   const { animations } = value
   const legacyAnimations = new Map<string, unknown>()
   if (Array.isArray(animations)) {
@@ -107,7 +109,7 @@ function normalizeTrack(value: TrackInput): ChartTrack {
       && (candidate.kind !== 'hold' || (Number.isFinite(candidate.endTime) && candidate.endTime! > candidate.time!))
   }).map((note) => {
     const { red, animation, animationId, visualOnly, disabled, ...rest } = note as ChartNote & { animationId?: string }
-    const motion = normalizeNoteAnimation(animation) ?? normalizeNoteAnimation(legacyAnimations.get(animationId ?? ''))
+    const motion = normalizeNoteAnimation(animation, schedules) ?? normalizeNoteAnimation(legacyAnimations.get(animationId ?? ''), schedules)
     return { ...rest, lane: Math.round(note.lane), ...(red === true ? { red: true } : {}),
       ...(motion && { animation: motion }), ...(visualOnly === true ? { visualOnly } : {}), ...(disabled === true ? { disabled } : {}) }
   }) : []
@@ -121,7 +123,7 @@ const validTrackId = (id: number) => Number.isInteger(id) && id > 0 && id <= 0xf
 
 export function normalizeChart(input: unknown): Chart {
   if (!input || typeof input !== 'object') throw new Error(currentText('谱面文件格式无效', 'Invalid chart file format'))
-  const { tracks: rawTracks, trackId: rawId, library, difficultyName, level, animations, aiImportHistory: _obsoleteHistory, ...value } = input as Partial<Chart> & {
+  const { tracks: rawTracks, trackId: rawId, library, difficultyName, level, animations, aiImportHistory: _obsoleteHistory, ...value } = unpackRefresh(input as Record<string, unknown>) as Partial<Chart> & {
     aiImportHistory?: unknown
     animations?: unknown
     library?: { levels?: unknown[]; tier?: unknown }

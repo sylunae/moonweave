@@ -1,3 +1,4 @@
+import { HitPreview } from './HitPreview'
 import { Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useI18n } from '@/app/i18n'
@@ -119,7 +120,8 @@ export function ParticleAppearanceSettings() {
       : atlas === null ? <p className="mt-3 text-sm" role="status">{label('previewFailed')}</p>
       : <div className="particle-appearance-previews">
         {(['tap', 'hold'] as const).map((kind) => <div className="particle-appearance-preview" key={kind}>
-          <ParticleSprite className="particle-appearance-sample" defaultSrc={kind === 'tap' ? defaultTapSprite : defaultHoldSprite} atlas={atlas?.[kind]} loop reduceMotion={preferences.reduceMotion} />
+          {atlas ? <ParticleSprite className="particle-appearance-sample" defaultSrc={kind === 'tap' ? defaultTapSprite : defaultHoldSprite} atlas={atlas[kind]} loop reduceMotion={preferences.reduceMotion} />
+            : <HitPreview hold={kind === 'hold'} reduced={preferences.reduceMotion} tilt={preferences.trackMode === 'vertical' ? 0 : preferences.laneTilt} />}
           <span>{label(kind)}</span>
         </div>)}
       </div>}

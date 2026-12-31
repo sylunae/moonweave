@@ -1,8 +1,10 @@
-import { ArrowLeft, Gamepad2, Gauge, Languages, Laptop, Moon, Palette, RotateCcw, Sun, Timer } from 'lucide-react'
+import { HitVolumeSlider } from '@/features/playtest/HitVolumeSlider'
+import { HitSound } from '@/features/playtest/hitSound'
+import { Volume2, ArrowLeft, Gamepad2, Gauge, Languages, Laptop, Moon, Palette, RotateCcw, Sun, Timer } from 'lucide-react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useI18n } from '@/app/i18n'
-import { usePreferences, type ThemeMode, type TimingWindow } from '@/app/preferences'
-import { earlyAccessCopy, playSettingsCopy, settingsCopy, settingsModules } from '@/config/app'
+import { hitSoundIds, usePreferences, type ThemeMode, type TimingWindow } from '@/app/preferences'
+import { hitSoundCopy, earlyAccessCopy, playSettingsCopy, settingsCopy, settingsModules } from '@/config/app'
 import { ParticleAppearanceSettings } from '@/features/appearance/ParticleAppearanceSettings'
 import { usePlaytestViewport } from '@/features/playtest/usePlaytestViewport'
 import { AppScreen } from '@/components/layout/AppScreen'
@@ -11,7 +13,40 @@ import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
-import { ThemePaletteEditor } from '@/components/ThemePaletteEditor'
+
+function HitSoundSettings() {
+  const { language } = useI18n()
+  const { preferences, setPreferences } = usePreferences()
+  const preview = useRef<HitSound | null>(null)
+  const stop = () => { preview.current?.dispose(); preview.current = null }
+  useEffect(() => stop, [])
+  const audition = (burst: boolean) => {
+    stop()
+    preview.current = new HitSound(preferences.hitSound)
+    preview.current.setVolume(preferences.hitSoundVolume)
+    void preview.current.preview(burst)
+  }
+  const title = hitSoundCopy.title[language]
+  return <section className="settings-pane">
+    <div className="settings-title"><span><Volume2 size={18} /></span><h3>{title}</h3></div>
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <Select value={preferences.hitSound} onValueChange={value => {
+        const hitSound = hitSoundIds.find(id => id === value)
+        if (!hitSound) return
+        stop()
+        setPreferences(current => ({ ...current, hitSound }))
+      }}>
+        <SelectTrigger aria-label={title} className="min-w-40 flex-1"><SelectValue /></SelectTrigger>
+        <SelectContent position="popper">
+          {hitSoundIds.map(id => <SelectItem key={id} value={id}>{hitSoundCopy.names[id][language]}</SelectItem>)}
+        </SelectContent>
+      </Select>
+      <Button data-sound="none" variant="outline" onClick={() => audition(false)}>{hitSoundCopy.single[language]}</Button>
+      <Button data-sound="none" variant="outline" onClick={() => audition(true)}>{hitSoundCopy.burst[language]}</Button>
+    </div>
+    <HitVolumeSlider onAdjust={volume => preview.current?.setVolume(volume)} />
+  </section>
+}
 
 type ModuleId = keyof typeof settingsModules
 const moduleIds = Object.keys(settingsModules) as ModuleId[]
@@ -128,15 +163,33 @@ export default function SettingsPage({ onBackToPlay }: { onBackToPlay?: () => vo
             </SelectContent>
           </Select>
         </section>
+        <section className="settings-pane">
+          <div className="settings-title"><span><Gauge size={18} /></span><div>
+            <h3>{settingsCopy.frameRate[language]}</h3>
+            <p>{settingsCopy.frameRateDescription[language]}</p>
+          </div></div>
+          <Select value={String(preferences.frameRateLimit)} onValueChange={value => {
+            if (value === '60') setPreferences(current => ({ ...current, frameRateLimit: 60 }))
+            else if (value === '120') setPreferences(current => ({ ...current, frameRateLimit: 120 }))
+            else if (value === 'unlimited') setPreferences(current => ({ ...current, frameRateLimit: 'unlimited' }))
+          }}>
+            <SelectTrigger aria-label={settingsCopy.frameRate[language]}><SelectValue /></SelectTrigger>
+            <SelectContent position="popper" align="end">
+              <SelectItem value="60">{settingsCopy.frameRateOptions[60][language]}</SelectItem>
+              <SelectItem value="120">{settingsCopy.frameRateOptions[120][language]}</SelectItem>
+              <SelectItem value="unlimited">{settingsCopy.frameRateOptions.unlimited[language]}</SelectItem>
+            </SelectContent>
+          </Select>
+        </section>
         <Button variant="outline" onClick={resetPreferences}><RotateCcw />{text('恢复默认设置', 'Restore defaults')}</Button>
       </SettingsModule>
       <SettingsModule id="appearance">
         <section className="settings-pane"><div className="settings-title"><span><Palette size={18} /></span><div><h3>{text('页面主题', 'Theme')}</h3></div></div><div className="theme-options">{themeOptions.map(({ value, label, icon: Icon }) => <button key={value} className={preferences.theme === value ? 'active' : ''} aria-pressed={preferences.theme === value} onClick={() => setPreferences((current) => ({ ...current, theme: value }))}><Icon size={20} /><span>{label}</span></button>)}</div></section>
         <ParticleAppearanceSettings />
-        <ThemePaletteEditor />
         <section className="settings-pane setting-row"><div><strong>{text('减少动态效果', 'Reduce motion')}</strong><p>{text('关闭非必要动效，仍保留必要的状态反馈。', 'Disable nonessential animation while preserving useful state feedback.')}</p></div><Switch checked={preferences.reduceMotion} onCheckedChange={(checked) => setPreferences((current) => ({ ...current, reduceMotion: checked }))} aria-label={text('减少动态效果', 'Reduce motion')} /></section>
       </SettingsModule>
       <SettingsModule id="play">
+        <HitSoundSettings />
         <section className="settings-pane">
           <div className="settings-title"><span><Gamepad2 size={18} /></span><div><h3>{text('按键设置', 'Key bindings')}</h3><p>{text('设置四条轨道在试玩时使用的按键。', 'Choose the keys used for the four lanes during playtesting.')}</p></div></div>
           <div className="key-inputs">{preferences.playKeys.map((key, index) => <Input key={index} value={key} maxLength={1} aria-label={text(`轨道 ${index + 1} 按键`, `Lane ${index + 1} key`)} onChange={(event) => { const playKeys = [...preferences.playKeys]; playKeys[index] = event.target.value.slice(-1).toUpperCase(); setPreferences((current) => ({ ...current, playKeys })) }} />)}</div>

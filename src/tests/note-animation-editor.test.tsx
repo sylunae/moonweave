@@ -39,6 +39,74 @@ function typeNumber(label: string, value: string, scope: Pick<typeof screen, 'ge
   return field
 }
 
+it('generates editable visual beats in one selection without replacing unrelated motion', () => {
+  render(<Inspector ids={['0', '1']} />)
+  const scrollIntoView = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = vi.fn()
+  try {
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Effect templates' }), { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('option', { name: 'Time rewind' }))
+    expect(screen.getByLabelText<HTMLInputElement>('Rewind from beat').value).toBe('6')
+    const apply = screen.getByRole<HTMLButtonElement>('button', { name: 'Generate keyframes' })
+    typeNumber('Turn beat', '3')
+    expect(apply.disabled).toBe(true)
+    typeNumber('Turn beat', '1')
+    expect(apply.disabled).toBe(false)
+    fireEvent.click(apply)
+    const track = within(screen.getByRole('region', { name: 'Visual time (beats)' }))
+    expect(track.getByLabelText<HTMLInputElement>('Visual beat · 2').value).toBe('2')
+    fireEvent.blur(typeNumber('Visual beat · 1', '7', track))
+    fireEvent.blur(typeNumber('Beat · 1', '-4', track))
+    fireEvent.keyDown(track.getByRole('combobox', { name: 'Interpolation · 1' }), { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('option', { name: 'Smooth' }))
+    for (const [i, note] of [first, second].entries()) {
+      expect(chart.notes[i].animation?.keys.speed).toEqual(note.animation.keys.speed)
+      expect(chart.notes[i].animation?.keys.visualBeat?.[0]).toEqual({ at: -5, value: 6, curve: 'smooth' })
+    }
+    fireEvent.click(track.getByRole('button', { name: 'Delete keyframe · 2' }))
+    expect(chart.notes[1].animation?.keys.visualBeat).toHaveLength(2)
+    expect(chart.notes[2]).toBe(unselected)
+  } finally {
+    Element.prototype.scrollIntoView = scrollIntoView
+  }
+})
+
+it.each(['Follow note rhythm', 'Custom points'])('generates and manually edits refresh points using %s', mode => {
+  render(<Inspector ids={['0', '1']} />)
+  const scroll = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = vi.fn()
+  function choose(name: string, option: string) {
+    fireEvent.keyDown(screen.getByRole('combobox', { name }), { key: 'ArrowDown' })
+    fireEvent.click(screen.getByRole('option', { name: option }))
+  }
+  try {
+    choose('Effect templates', 'Quantization')
+    choose('Refresh mode', mode)
+    typeNumber('Start beat', '1')
+    if (mode === 'Custom points') {
+      fireEvent.click(screen.getByRole('checkbox', { name: 'Include judgment beats' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Extract selection' }))
+      expect(screen.getByLabelText<HTMLTextAreaElement>(/Refresh beats/).value).toBe('3, 4')
+      fireEvent.change(screen.getByLabelText(/Refresh beats/), { target: { value: '3, 4, 4 1/3' } })
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Generate keyframes' }))
+    const track = within(screen.getByRole('region', { name: 'Position refresh' }))
+    expect(chart.notes[0].animation?.refresh?.[0]).toHaveLength(mode === 'Custom points' ? 5 : 4)
+    fireEvent.blur(typeNumber('Refresh beat · 2', '1', track))
+    expect(track.getByRole('alert')).toBeTruthy()
+    fireEvent.blur(typeNumber('Refresh beat · 2', '2 1/2', track))
+    expect(chart.notes[1].animation?.refresh?.[0][1]).toBe(1.5)
+    fireEvent.click(track.getByRole('button', { name: 'Delete keyframe · Refresh beat · 2' }))
+    expect(chart.notes[0].animation?.refresh?.[0]).not.toContain(1.5)
+    fireEvent.click(track.getByRole('button', { name: 'Add keyframe · Position refresh' }))
+    expect(chart.notes[0].animation?.refresh?.[0].at(-1)).toBe(5.25)
+    fireEvent.click(track.getByRole('button', { name: 'Remove window' }))
+    expect(chart.notes).toEqual([first, second, unselected])
+  } finally {
+    Element.prototype.scrollIntoView = scroll
+  }
+})
+
 it('edits a mixed property once across different effects and follows the live selection', () => {
   const { rerender } = render(<Inspector ids={['0', '1']} />)
   const speed = screen.getByLabelText<HTMLInputElement>('Base scroll speed (×)')

@@ -11,8 +11,12 @@ import { Input } from '@/components/ui/input'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { notePropertiesCopy as copy } from '@/config/app'
 import { useChart } from '../ChartProvider'
+import { beatText, parseBeatInput } from '../beatInput'
 import { beatAtTime } from '../tempoMap'
 import type { ChartNote } from '../types'
+import { motionTemplates } from './motionTemplates'
+import { QuantizationForm } from './QuantizationForm'
+import { beatTolerance, insertWindow, type RefreshSchedule } from './positionRefresh'
 import {
   defaultNoteAnimation, isHitChannel, motionChannels, motionCurves, motionLimits, motionPreset, motionPresets, motionValue,
   validMotionValue, type Interpolation, type MotionChannel, type MotionKey, type MotionPreset, type NoteAnimation,
@@ -21,7 +25,7 @@ import {
 const pageSize = 8
 
 const animationOf = (note: ChartNote) => note.animation ?? defaultNoteAnimation
-type PropertyLabel = (key: keyof typeof copy) => string
+export type PropertyLabel = (key: keyof typeof copy) => string
 type EditNotes = (patch: (note: ChartNote) => ChartNote | null) => boolean
 
 function commonValue<Item, Value>(items: readonly Item[], read: (item: Item) => Value): Value | undefined {
@@ -30,16 +34,20 @@ function commonValue<Item, Value>(items: readonly Item[], read: (item: Item) => 
   return items.every(item => read(item) === first) ? first : undefined
 }
 
-function NumberProperty({ label, value, onCommit }: {
-  label: string; value: number | undefined; onCommit(value: number): void
+function NumberProperty({ label, value, beat, onCommit }: {
+  label: string; value: number | undefined; beat?: boolean; onCommit(value: number): void
 }) {
   const [draft, setDraft] = useState<string | null>(null)
+  const display = beat && value !== undefined ? beatText(value) : value
   return <Input
-    aria-label={label} inputMode="decimal" placeholder="-" value={draft ?? value ?? ''} data-draft={draft !== null ? '' : undefined}
+    aria-label={label} inputMode="decimal" placeholder="-" value={draft ?? display ?? ''} data-draft={draft !== null ? '' : undefined}
     onFocus={event => event.currentTarget.select()}
     onChange={event => setDraft(event.target.value)}
     onBlur={() => {
-      if (draft?.trim()) onCommit(Number(draft))
+      if (draft?.trim()) {
+        const next = beat ? parseBeatInput(draft) : Number(draft)
+        if (!beat || display === undefined || next !== parseBeatInput(String(display))) onCommit(next)
+      }
       setDraft(null)
     }}
     onKeyDown={event => {
@@ -50,7 +58,7 @@ function NumberProperty({ label, value, onCommit }: {
 }
 
 function withAnimation(note: ChartNote, animation?: NoteAnimation): ChartNote {
-  if (animation && (animation.independent || animation.speed !== 1 || Object.keys(animation.keys).length)) return { ...note, animation }
+  if (animation && (animation.refresh?.length || animation.independent || animation.speed !== 1 || Object.keys(animation.keys).length)) return { ...note, animation }
   if (!note.animation) return note
   const { animation: _, ...rest } = note
   return rest
@@ -70,6 +78,7 @@ export default function NotePropertiesPanel({ notes }: { notes: ChartNote[] }) {
     speed: commonValue(notes, note => animationOf(note).speed),
     hasEffects: notes.some(note => note.animation),
     firstTime: notes.reduce((time, note) => Math.min(time, note.time), Infinity),
+    lastTime: notes.reduce((time, note) => Math.max(time, note.endTime ?? note.time), -Infinity),
   }), [notes])
 
   const edit: EditNotes = patch => {
@@ -183,11 +192,173 @@ export default function NotePropertiesPanel({ notes }: { notes: ChartNote[] }) {
       </div>
     </section>
     <section className="note-property-section">
+      <h3>{label('templates')}</h3>
+      <TemplatePicker label={label} edit={edit} notes={notes} first={beatAtTime(chart, selection.firstTime) + 1}
+        last={beatAtTime(chart, selection.lastTime) + 1} />
+    </section>
+    <section className="note-property-section">
       <h3>{label('keyframes')}</h3>
+      <RefreshTrack notes={notes} label={label} edit={edit} cursorBeat={() => beatAtTime(chart, currentTime)} />
       {motionChannels.map(channel => <KeyframeTrack key={channel} channel={channel} notes={notes} label={label}
         edit={edit} cursorBeat={() => beatAtTime(chart, currentTime)} />)}
     </section>
   </div>
+}
+
+function TemplatePicker({ label, edit, first, last, notes }: {
+  label: PropertyLabel; edit: EditNotes; first: number; last: number; notes: ChartNote[]
+}) {
+  const [selected, setTemplate] = useState<typeof motionTemplates[number]>()
+  const template = selected && 'generate' in selected ? selected : undefined
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const range = { first, last }
+  const fields = template?.fields(range) ?? []
+  const values = Object.fromEntries(fields.map(field => {
+    const input = draft[field.name]
+    if ('options' in field) return [field.name, input ?? field.options[0]]
+    const parsed = input === undefined ? field.initial : parseBeatInput(input)
+    const unchanged = input === undefined || parsed === parseBeatInput(beatText(field.initial))
+    return [field.name, String(unchanged ? field.initial : parsed)]
+  }))
+  const result = template?.generate(values, range)
+  return <>
+    <div className="note-effect-actions">
+      <GameSelect label={label('templates')} placeholder={label('templates')} value={selected?.name ?? ''}
+        options={motionTemplates.map(item => [item.name, label(item.name)] as const)}
+        onValueChange={name => {
+          const selected = motionTemplates.find(item => item.name === name)
+          if (!selected) return
+          setTemplate(selected)
+          setDraft({})
+        }} />
+    </div>
+    {selected?.name === 'quantize' && <QuantizationForm label={label} notes={notes} first={first} last={last}
+      cancel={() => setTemplate(undefined)} apply={points => {
+        const cache = new Map<RefreshSchedule | undefined, RefreshSchedule>()
+        edit(note => {
+          const animation = animationOf(note)
+          const previous = animation.refresh
+          if (!cache.has(previous)) cache.set(previous, insertWindow(previous ?? [], points))
+          return withAnimation(note, { ...animation, refresh: cache.get(previous) })
+        })
+        setTemplate(undefined)
+      }} />}
+    {template && result && <>
+      {fields.map(field => {
+        const title = label(field.name)
+        const change = (value: string) => setDraft(previous => ({ ...previous, [field.name]: value }))
+        return <div className="note-property" key={field.name}>
+          <span>{title}</span>
+          {'options' in field
+            ? <GameSelect label={title} value={values[field.name]} onValueChange={change}
+                options={field.options.map(option => [option, label(option)] as const)} />
+            : <Input aria-label={title} inputMode="decimal" data-draft={draft[field.name] !== undefined ? '' : undefined}
+                value={draft[field.name] ?? beatText(field.initial)}
+                onKeyDown={event => {
+                  if (event.key === 'Escape') setDraft(previous => {
+                    const next = { ...previous }
+                    delete next[field.name]
+                    return next
+                  })
+                }}
+                onChange={event => change(event.target.value)} />}
+        </div>
+      })}
+      <p className="note-property-empty">{label(template.help)}</p>
+      {'error' in result && <p role="alert" className="note-property-error">{label(result.error)}</p>}
+      <div className="note-effect-actions">
+        <Button variant="outline" onClick={() => setTemplate(undefined)}>{label('cancel')}</Button>
+        <Button disabled={'error' in result} onClick={() => {
+          if ('error' in result) return
+          edit(note => {
+            const animation = animationOf(note)
+            return withAnimation(note, { ...animation, keys: { ...animation.keys, ...result.keys } })
+          })
+          setTemplate(undefined)
+        }}>{label('generate')}</Button>
+      </div>
+    </>}
+  </>
+}
+
+const emptySchedule: RefreshSchedule = []
+
+function RefreshTrack({ notes, label, edit, cursorBeat }: {
+  notes: ChartNote[]; label: PropertyLabel; edit: EditNotes; cursorBeat(): number
+}) {
+  const [index, setIndex] = useState(0)
+  const [page, setPage] = useState(0)
+  const [error, setError] = useState(false)
+  const schedule = useMemo(() => {
+    const distinct = new Set(notes.map(note => note.animation?.refresh ?? emptySchedule))
+    const first = notes[0]?.animation?.refresh ?? emptySchedule
+    if (distinct.size === 1) return first
+    const signature = JSON.stringify(first)
+    return [...distinct].every(item => JSON.stringify(item) === signature) ? first : undefined
+  }, [notes])
+  const active = Math.max(0, Math.min(index, (schedule?.length ?? 0) - 1))
+  const points = schedule?.[active] ?? []
+  const lastPage = Math.max(0, Math.ceil(points.length / pageSize) - 1)
+  const shown = Math.min(page, lastPage)
+  const start = shown * pageSize
+  function save(next: number[], focus?: number) {
+    if (!schedule) return
+    const sorted = next.sort((a, b) => a - b)
+    const low = schedule[active - 1]?.at(-1) ?? -Infinity
+    const high = schedule[active + 1]?.[0] ?? Infinity
+    if (sorted.some((at, i) => !Number.isFinite(at) || at - (sorted[i - 1] ?? low) <= beatTolerance || high - at <= beatTolerance)) {
+      setError(true)
+      return
+    }
+    setError(false)
+    const refresh = [...schedule]
+    refresh.splice(active, 1, ...(sorted.length ? [sorted] : []))
+    edit(note => {
+      const { refresh: _, ...animation } = animationOf(note)
+      return withAnimation(note, refresh.length ? { ...animation, refresh } : animation)
+    })
+    if (focus !== undefined) setPage(Math.floor(sorted.indexOf(focus) / pageSize))
+    else if (!sorted.length) setPage(0)
+  }
+  return <section className="note-keyframe-track" aria-label={label('refresh')}>
+    <header className="note-keyframe-toolbar">
+      <h4>{label('refresh')}</h4>
+      {points.length > 0 && <small className="note-property-range">{points.length}</small>}
+      <Button variant="outline" size="icon-sm" disabled={!schedule} aria-label={label('add') + ' · ' + label('refresh')}
+        title={label('add')} onClick={() => {
+          let at = cursorBeat()
+          if (points.some(point => Math.abs(at - point) <= beatTolerance)) at = points.at(-1)! + 0.25
+          save([...points, at], at)
+        }}><Plus /></Button>
+    </header>
+    {!schedule && <p className="note-property-empty">{label('refreshMixed')}</p>}
+    {points.length > 0 && <>
+      <div className="note-effect-actions">
+        <GameSelect label={label('refreshWindow')} value={String(active)}
+          options={schedule!.map((row, i) => [String(i), beatText(row[0] + 1) + ' – ' + beatText(row.at(-1)! + 1)] as const)}
+          onValueChange={value => { setIndex(Number(value)); setPage(0); setError(false) }} />
+        <Button variant="ghost" size="sm" onClick={() => save([])}>{label('clearWindow')}</Button>
+      </div>
+      {points.length === 1 && <p className="note-property-empty">{label('refreshSingle')}</p>}
+      {points.slice(start, start + pageSize).map((at, row) => {
+        const i = start + row
+        const title = label('refreshPoint') + ' · ' + (i + 1)
+        return <div className="note-property" key={i}>
+          <span>{title}</span>
+          <NumberProperty label={title} beat value={at + 1} onCommit={value =>
+            save(points.map((point, j) => j === i ? value - 1 : point), value - 1)} />
+          <Button variant="ghost" size="icon-sm" aria-label={label('remove') + ' · ' + title}
+            onClick={() => save(points.filter((_, j) => j !== i))}><Trash2 /></Button>
+        </div>
+      })}
+      {lastPage > 0 && <div className="note-keyframe-pagination">
+        <Button variant="ghost" size="icon-sm" aria-label={label('previousPage')} disabled={!shown} onClick={() => setPage(shown - 1)}><ChevronLeft /></Button>
+        <span>{shown + 1} / {lastPage + 1}</span>
+        <Button variant="ghost" size="icon-sm" aria-label={label('nextPage')} disabled={shown === lastPage} onClick={() => setPage(shown + 1)}><ChevronRight /></Button>
+      </div>}
+    </>}
+    {error && <p role="alert" className="note-property-error">{label('refreshConflict')}</p>}
+  </section>
 }
 
 function alignFrameIndices(tracks: ReadonlyMap<string, MotionKey[]>, shortest: MotionKey[]) {
@@ -222,6 +393,8 @@ function KeyframeTrack({ channel, notes, label, edit, cursorBeat }: {
   const [page, setPage] = useState(0)
   const [error, setError] = useState<'duplicateTime' | 'invalidNumber'>()
   const hit = isHitChannel(channel)
+  const visual = channel === 'visualBeat'
+  const valueLabel = visual ? 'targetBeat' : 'value'
   const timeLabel = hit ? 'ms' : 'beat'
   const clockOrigin = hit ? 0 : 1
   const selection = useMemo(() => {
@@ -290,6 +463,7 @@ function KeyframeTrack({ channel, notes, label, edit, cursorBeat }: {
     const added = editFrames((frames, animation) => {
       if (frames.at(-1)?.at === at) return null
       const fallback = channel === 'speed' ? animation.speed : channel.toLowerCase().endsWith('opacity') ? 100 : 0
+      if (visual) return [...frames, { at, value: at, curve: 'linear' }]
       return [...frames, { at, value: motionValue(frames, at, fallback), curve: 'step' }]
     })
     if (added) setPage(Math.floor(selection.commonCount / pageSize))
@@ -298,24 +472,25 @@ function KeyframeTrack({ channel, notes, label, edit, cursorBeat }: {
   return <section className="note-keyframe-track" aria-label={label(channel)}>
     <header className="note-keyframe-toolbar">
       <h4>{label(channel)}</h4>
-      <small className="note-property-range">{motionLimits[channel].join(' … ')}</small>
+      {!visual && <small className="note-property-range">{motionLimits[channel].join(' … ')}</small>}
       <Button variant="outline" size="icon-sm" aria-label={`${label('add')} · ${label(channel)}`} title={label('add')} onClick={addFrame}><Plus /></Button>
     </header>
     {selection.commonCount > 0 && <div className="note-keyframes">
       <div className="note-keyframe-row" aria-hidden="true">
-        <span>{label(timeLabel)}</span><span>{label('value')}</span><span>{label('interpolation')}</span>
+        <span>{label(timeLabel)}</span><span>{label(valueLabel)}</span><span>{label('interpolation')}</span>
       </div>
       {channel === 'screenY' && <small className="text-xs text-muted-foreground">{label('screenHelp')}</small>}
+      {visual && <small className="text-xs text-muted-foreground">{label('visualHelp')}</small>}
       {frameRows.map(({ index, time, value, curve }) => {
         const fieldLabel = (key: keyof typeof copy) => `${label(key)} · ${index + 1}`
         return <div className="note-keyframe-row" key={index}>
-          <NumberProperty label={fieldLabel(timeLabel)} value={time} onCommit={time => {
+          <NumberProperty label={fieldLabel(timeLabel)} beat={!hit} value={time} onCommit={time => {
             if (!Number.isFinite(time) || (hit && time < 0)) { setError('invalidNumber'); return }
             patchFrame(index, { at: time - clockOrigin })
           }} />
-          <NumberProperty label={fieldLabel('value')} value={value} onCommit={value => {
+          <NumberProperty label={fieldLabel(valueLabel)} beat={visual} value={visual && value !== undefined ? value + 1 : value} onCommit={value => {
             if (!validMotionValue(channel, value)) { setError('invalidNumber'); return }
-            patchFrame(index, { value })
+            patchFrame(index, { value: visual ? value - 1 : value })
           }} />
           <GameSelect label={fieldLabel('interpolation')} value={curve ?? ''} placeholder="-"
             options={motionCurves.map(key => [key, label(key)] as const)}

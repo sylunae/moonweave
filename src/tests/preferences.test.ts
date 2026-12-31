@@ -41,6 +41,13 @@ describe('normalizePreferences', () => {
     expect(normalized.judgmentLineHeight).toBe(360)
   })
 
+  it('accepts only supported global frame-rate limits', () => {
+    expect(normalizePreferences({ frameRateLimit: 60 }).frameRateLimit).toBe(60)
+    expect(normalizePreferences({ frameRateLimit: 120 }).frameRateLimit).toBe(120)
+    expect(normalizePreferences({ frameRateLimit: 'unlimited' }).frameRateLimit).toBe('unlimited')
+    expect(normalizePreferences({ frameRateLimit: 144 }).frameRateLimit).toBe(defaultPreferences.frameRateLimit)
+  })
+
   it('migrates legacy percentages once and keeps fixed editor widths across reloads', () => {
     expect(normalizePreferences({ schemaVersion: 1 }).editorLaneWidthPx).toBe(640)
     expect(normalizePreferences({ editorLaneWidthPx: 420 }).editorLaneWidthPx).toBe(420)

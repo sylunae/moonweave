@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
+import { fireEvent, within } from '@testing-library/react'
+import NotePropertiesPanel from '@/features/chart/effects/NotePropertiesPanel'
 import { expect, it, vi } from 'vitest'
 import { ChartProvider, useChart } from '@/features/chart/ChartProvider'
 import { createChartPackage } from '@/features/chart/chartPackage'
@@ -10,7 +12,7 @@ import { mergeRecording } from '@/features/chart/improvisation'
 import { motionPreset } from '@/features/chart/effects/noteAnimation'
 
 const dependencies = vi.hoisted(() => ({ setPreferences: vi.fn(), writeWebChart: vi.fn(async () => ({ updatedAt: 1 })) }))
-vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ setPreferences: dependencies.setPreferences }), migrateLegacyChartPreferences: vi.fn() }))
+vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: { language: 'en' }, setPreferences: dependencies.setPreferences }), migrateLegacyChartPreferences: vi.fn() }))
 vi.mock('@/features/chart/webLibrary', () => ({
   listWebCharts: async () => [{ id: 'test-chart', updatedAt: 1, chart: { bpm: 120, title: 'Original' } }],
   readWebChart: async () => ({ id: 'test-chart', chart: { bpm: 120, title: 'Original' } }),
@@ -207,6 +209,75 @@ it('undoes and redoes BPM, notes, effects and linked retiming as atomic edits', 
   } finally {
     await act(async () => root.unmount())
     element.remove(); pause.mockRestore()
+  }
+})
+
+it('formats beat inputs without quantizing a template and undoes the whole selection in one step', async () => {
+  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {})
+  const scroll = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = vi.fn()
+  const element = document.createElement('div')
+  document.body.appendChild(element)
+  const root = createRoot(element)
+  let context!: ReturnType<typeof useChart>
+  function Harness() {
+    context = useChart()
+    return context.chart.notes.length ? <NotePropertiesPanel notes={context.chart.notes} /> : null
+  }
+  try {
+    await act(async () => root.render(<ChartProvider><Harness /></ChartProvider>))
+    const beat = 269.49999999999994
+    const animation = motionPreset('brake', beat - 1)
+    await act(async () => context.commitNotes([
+      { id: 'a', lane: 0, time: (beat - 1) * 500, kind: 'note', animation },
+      { id: 'b', lane: 1, time: 277 * 500, kind: 'note', animation },
+    ]))
+    const before = context.chart.notes
+    const panel = within(element)
+    expect(panel.getByLabelText<HTMLInputElement>('Beat · 1').value).toBe('266.5')
+    fireEvent.keyDown(panel.getByRole('combobox', { name: 'Effect templates' }), { key: 'ArrowDown' })
+    fireEvent.click(within(document.body).getByRole('option', { name: 'Time rewind' }))
+    expect(['Start beat', 'Turn beat', 'Sync beat', 'Rewind from beat'].map(name =>
+      panel.getByLabelText<HTMLInputElement>(name).value)).toEqual(['253.5', '265.5', '269.5', '278'])
+    const sync = panel.getByLabelText('Sync beat')
+    fireEvent.change(sync, { target: { value: '269.50' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Generate keyframes' }))
+    const after = context.chart.notes
+    expect(context.historyLength).toBe(2)
+    for (const note of after) expect(note.animation?.keys.visualBeat?.[2]).toMatchObject({ at: beat - 1, value: beat - 1 })
+    const track = within(panel.getByRole('region', { name: 'Visual time (beats)' }))
+    expect(track.getByLabelText<HTMLInputElement>('Beat · 1').value).toBe('253.5')
+    const visual = track.getByLabelText<HTMLInputElement>('Visual beat · 3')
+    expect(visual.value).toBe('269.5')
+    fireEvent.change(visual, { target: { value: '269.50' } })
+    fireEvent.blur(visual)
+    expect(context.historyLength).toBe(2)
+    await act(async () => context.undo())
+    expect(context.chart.notes).toEqual(before)
+    await act(async () => context.redo())
+    expect(context.chart.notes).toEqual(after)
+    const source = track.getByLabelText<HTMLInputElement>('Visual beat · 1')
+    fireEvent.change(source, { target: { value: '506 2/3' } })
+    fireEvent.blur(source)
+    expect(source.value).toBe('506 2/3')
+    expect(context.chart.notes[0].animation?.keys.visualBeat?.[0].value).toBe(505 + 2 / 3)
+    const rewind = context.chart.notes
+    fireEvent.keyDown(panel.getByRole('combobox', { name: 'Effect templates' }), { key: 'ArrowDown' })
+    fireEvent.click(within(document.body).getByRole('option', { name: 'Quantization' }))
+    fireEvent.click(panel.getByRole('button', { name: 'Generate keyframes' }))
+    const combined = context.chart.notes
+    expect(combined[0].animation?.refresh).toBe(combined[1].animation?.refresh)
+    expect(combined[0].animation?.refresh?.[0].length).toBeGreaterThan(8)
+    expect(combined[0].animation?.keys).toEqual(rewind[0].animation?.keys)
+    await act(async () => context.undo())
+    expect(context.chart.notes).toEqual(rewind)
+    await act(async () => context.redo())
+    expect(context.chart.notes).toEqual(combined)
+  } finally {
+    await act(async () => root.unmount())
+    element.remove()
+    pause.mockRestore()
+    Element.prototype.scrollIntoView = scroll
   }
 })
 

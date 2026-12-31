@@ -12,6 +12,7 @@ export interface VisualNote extends ChartNote {
   /** Extra visual length only. Keep indexed bounds and chart timing immutable. */
   tailExtension?: number
   shift?: number
+  sampleTime?: number
   opacity?: number
 }
 

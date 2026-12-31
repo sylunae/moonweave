@@ -1,6 +1,7 @@
 import { normalizeEffects } from './effects/scrollSpeed'
 import { strFromU8, strToU8, unzip, zip, type UnzipFileFilter } from 'fflate'
 import type { Chart } from './types'
+import { packRefresh, unpackRefresh } from './refreshStorage'
 
 interface PackagedAsset {
   data: Uint8Array
@@ -52,7 +53,7 @@ async function unpackChartMetadata(data: Uint8Array, maxChartBytes = Infinity) {
   }
   const chart = JSON.parse(strFromU8(chartBytes)) as Record<string, unknown> | null
   if (!chart || !Array.isArray(chart.notes)) throw new Error('谱面文件格式无效')
-  return { manifest, chart }
+  return { manifest, chart: unpackRefresh(chart) }
 }
 
 export async function readChartPackageMetadata(data: Uint8Array, maxChartBytes: number) {
@@ -75,7 +76,7 @@ export function createChartPackage(chart: Chart, assets: ChartPackageAssets) {
   }
 
   files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2))
-  files['chart.json'] = strToU8(JSON.stringify(packagedChart, null, 2))
+  files['chart.json'] = strToU8(JSON.stringify(packRefresh(packagedChart), null, 2))
   return new Promise<Uint8Array>((resolve, reject) => {
     zip(files, { level: 6 }, (error, data) => error ? reject(error) : resolve(data))
   })

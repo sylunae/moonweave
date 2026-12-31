@@ -9,7 +9,7 @@ vi.mock('@/features/chart/ChartProvider', () => ({ useChart: () => state.editor 
 vi.mock('@/features/platform/PlatformProvider', () => ({ usePlatform: () => ({ session: null }) }))
 vi.mock('@/app/i18n', () => ({ useI18n: () => ({ text: (zh: string) => zh }) }))
 vi.mock('@/app/navigation', () => ({ navigate: (...args: unknown[]) => state.navigate(...args) }))
-vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: {
+vi.mock('@/app/preferences', () => ({ usePreferences: () => ({ preferences: { hitSoundVolume: 100,
   playbackRate: 1, timingWindow: 'normal', laneTilt: 0, noteScrollSpeed: 7, playKeys: ['d', 'f', 'j', 'k'],
 } }) }))
 vi.mock('@/features/playtest/PlaytestRenderer', () => ({ PlaytestRenderer: class {
@@ -25,6 +25,7 @@ const commitEdit = vi.fn()
 const flush = vi.fn()
 
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   frames = new Map()
   paused = true
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.set(++frameId, callback); return frameId })

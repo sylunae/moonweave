@@ -4,6 +4,7 @@ import { beatAtTime, timeAtBeat, type TempoSource } from '../chart/tempoMap'
 import { createEditorNoteIndex, visibleEditorNotes } from '../chart/editorTimeline'
 import type { ChartNote } from '../chart/types'
 import type { VisualNote } from './speedGeometry'
+import { refreshBeat } from '../chart/effects/positionRefresh'
 import { JUDGMENT_LINE_Y, normalizeLaneTilt, TRACK_TOP_SCALE_RANGE } from './playtestGeometry'
 
 const unitScroll = scrollSpeedMap([])
@@ -80,11 +81,14 @@ function upperBound(values: number[], at: number) {
 
 /** Identical approach curves share a visibility index, regardless of hit animation. */
 export function groupNoteMotion(notes: ChartNote[]) {
+  const schedules = new Map<number[][], number>()
   const batches = new Map<string, { animation: NoteAnimation; notes: ChartNote[] }>()
   for (const note of notes) {
     const animation = note.animation ?? defaultNoteAnimation
     const { speed, keys } = animation
-    const signature = JSON.stringify([speed, animation.independent, keys.speed, keys.offset, keys.opacity, keys.screenY, keys.screenY?.length ? note.time : null])
+    const refresh = animation.refresh
+    if (refresh && !schedules.has(refresh)) schedules.set(refresh, schedules.size)
+    const signature = JSON.stringify([refresh && schedules.get(refresh), speed, animation.independent, keys.visualBeat, keys.speed, keys.offset, keys.opacity, keys.screenY, keys.screenY?.length ? note.time : null])
     let batch = batches.get(signature)
     if (!batch) batches.set(signature, batch = { animation, notes: [] })
     batch.notes.push(note)
@@ -98,7 +102,7 @@ export class MotionGeometry {
   private readonly opacityBeforeFirstKey: number
   private readonly anchor?: { time: number; position: number; hit: number; head: number; incoming: number }
   private readonly scratch: VisualNote[] = []
-  constructor(readonly animation: NoteAnimation, notes: ChartNote[], global: ScrollSpeedMap, tempo: TempoSource) {
+  constructor(readonly animation: NoteAnimation, notes: ChartNote[], global: ScrollSpeedMap, private readonly tempo: TempoSource) {
     this.motion = compileMotion(animation, global, tempo)
     const last = animation.keys.screenY?.at(-1)
     if (last && notes.length) {
@@ -121,8 +125,18 @@ export class MotionGeometry {
   append(output: VisualNote[], time: number, beat: number, horizon: number, globalPosition: number, from: number, to: number, tilt = 0, line = JUDGMENT_LINE_Y) {
     const opacity = motionValue(this.animation.keys.opacity, beat, this.opacityBeforeFirstKey) / 100
     if (opacity <= 0) return
+    // Freeze only position channels. Opacity and successful-hit feedback stay live.
+    const sampled = refreshBeat(this.animation.refresh, beat)
+    if (sampled !== beat) {
+      beat = sampled
+      time = timeAtBeat(this.tempo, beat, -Infinity, Infinity)
+    }
     const offset = motionValue(this.animation.keys.offset, beat, 0) * horizon / 100
-    const position = this.motion.positionAt(time)
+    // Remap only the viewing position. Indexed heads, hold bounds and judgment stay on chart time.
+    const clock = this.animation.keys.visualBeat
+    const sampleTime = clock && clock.length >= 2 && beat >= clock[0].at && beat <= clock[clock.length - 1].at
+      ? timeAtBeat(this.tempo, motionValue(clock, beat, beat), -Infinity, Infinity) : time
+    const position = this.motion.positionAt(sampleTime)
     let shift = globalPosition - position + offset
     const frames = this.animation.keys.screenY
     const anchor = this.anchor
@@ -130,7 +144,7 @@ export class MotionGeometry {
       // After the final pin, fit the integrated speed profile to the distance left.
       const total = anchor.head - anchor.position
       const remaining = time <= anchor.time ? 1 : Math.abs(total) > 1e-7
-        ? (anchor.head - position) / total : (anchor.hit - time) / (anchor.hit - anchor.time)
+        ? (anchor.head - this.motion.positionAt(time)) / total : (anchor.hit - time) / (anchor.hit - anchor.time)
       const distance = screenDistance(motionValue(frames, beat, 0), tilt, line)
       shift = globalPosition - anchor.head + horizon * distance * remaining + offset
     }
@@ -149,6 +163,7 @@ export class MotionGeometry {
           ? Math.max(0, approach - length / duration) * remaining : 0
       }
       note.shift = shift
+      if (note.kind === 'hold' && this.animation.refresh) note.sampleTime = time
       note.opacity = opacity
       output.push(note)
     }

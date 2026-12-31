@@ -17,6 +17,13 @@ export const settingsCopy = {
   title: { zh: '设置', en: 'Settings' },
   modules: { zh: '设置模块', en: 'Settings modules' },
   backToPlay: { zh: '返回试玩', en: 'Back to playtest' },
+  frameRate: { zh: '应用帧率上限', en: 'App frame rate limit' },
+  frameRateDescription: { zh: '限制应用动画帧率以降低性能消耗。', en: 'Limit app animation updates to reduce resource usage.' },
+  frameRateOptions: {
+    60: { zh: '锁定 60 FPS', en: '60 FPS' },
+    120: { zh: '锁定 120 FPS', en: '120 FPS' },
+    unlimited: { zh: '不限制', en: 'Unlimited' },
+  },
 } as const
 
 export const settingsModules = {
@@ -48,6 +55,19 @@ export const youtubeImportCopy = {
     busy: { zh: '另一项导入正在运行，请稍后重试。', en: 'Another import is running. Try again shortly.' },
     duration: { zh: '请选择时长不超过一小时、已结束直播或已发布的视频。', en: 'Choose a published video or completed stream up to one hour long.' },
     failed: { zh: '无法导入视频。请检查网络和视频是否可播放后重试。', en: 'Could not import the video. Check your connection and that the video plays, then try again.' },
+  },
+} as const
+
+export const hitSoundCopy = {
+  volume: { zh: '打击音量', en: 'Hit volume' },
+  title: { zh: '打击音效', en: 'Hit sound' },
+  single: { zh: '单击试听', en: 'Single hit' },
+  burst: { zh: '连打试听', en: 'Rapid hits' },
+  names: {
+    A: { zh: 'A · 晶体爆裂', en: 'A · Crystal burst' },
+    B: { zh: 'B · 机械重击', en: 'B · Mechanical punch' },
+    E: { zh: 'E · 冰晶碎裂', en: 'E · Ice shards' },
+    G: { zh: 'G · 爆裂军鼓', en: 'G · Snare' },
   },
 } as const
 
@@ -248,7 +268,7 @@ export function isRouteId(value: string): value is RouteId {
   return Object.hasOwn(primaryNavigation, value) || value === 'editor' || value === 'playtest'
 }
 
-export const comboLabel = 'COMBO'
+export const playHudLabels = { combo: 'COMBO', score: 'SCORE', accuracy: 'ACCURACY' } as const
 export const timingLabels = { Early: 'FAST', Late: 'SLOW' } as const
 
 export const playPauseCopy = {
@@ -292,6 +312,36 @@ export const notePropertiesCopy = {
   stop: ['半途停顿', 'Hold position'], reverse: ['倒退', 'Reverse'], reveal: ['中途显现', 'Reveal'],
   glitch: ['阶跃抖动', 'Step jitter'], rebound: ['命中回弹', 'Hit rebound'],
   keyframes: ['关键帧', 'Keyframes'],
+  templates: ['特效模板', 'Effect templates'], rewind: ['时间倒流', 'Time rewind'],
+  quantize: ['量子化', 'Quantization'], refresh: ['位置刷新', 'Position refresh'],
+  refreshMode: ['刷新方式', 'Refresh mode'], fixed: ['固定间隔', 'Fixed interval'],
+  rhythm: ['跟随音符节奏', 'Follow note rhythm'], manual: ['自定义刷新点', 'Custom points'],
+  refreshStart: ['开始拍', 'Start beat'], refreshEnd: ['结束拍', 'End beat'],
+  rate: ['每拍刷新次数', 'Updates per beat'], interval: ['间隔（拍）', 'Interval (beats)'],
+  unit: ['间隔单位', 'Spacing unit'], guarantee: ['保证判定拍刷新', 'Include judgment beats'],
+  taps: ['普通音符', 'Taps'], heads: ['长按头部', 'Hold heads'], tails: ['长按尾部', 'Hold tails'],
+  includeVisual: ['包含仅演出音符', 'Include visual notes'],
+  extract: ['提取选中音符', 'Extract selection'], cursor: ['添加当前位置', 'Add playhead'],
+  points: ['刷新拍（逗号或换行分隔）', 'Refresh beats (comma or line separated)'],
+  refreshOrder: ['结束拍须晚于开始拍。', 'End must follow start.'],
+  refreshLimit: ['刷新点过密，请增大间隔或缩短区间。', 'Too many points. Increase spacing or shorten the range.'],
+  refreshOutside: ['自定义刷新拍须在区间内。', 'Keep custom points within the range.'],
+  refreshHelp: ['含首尾拍。仅替换区间内的刷新点，其他属性保留。', 'Includes both ends. Only refresh points in this range are replaced.'],
+  refreshCount: ['刷新点', 'Refresh points'], refreshWindow: ['刷新区间', 'Refresh window'],
+  clearWindow: ['移除区间', 'Remove window'], refreshPoint: ['刷新拍', 'Refresh beat'],
+  refreshConflict: ['刷新拍不能重复或跨入其他区间。', 'Avoid duplicate beats or overlapping windows.'],
+  refreshMixed: ['选区的刷新点不同，请分别选择编辑。', 'Select notes with matching refresh points to edit together.'],
+  refreshSingle: ['至少两个刷新点才会定格位置。', 'Add a second point to hold position.'],
+  rewindStart: ['倒流开始拍', 'Start beat'], rewindTurn: ['折返拍', 'Turn beat'],
+  syncBeat: ['恢复正常拍', 'Sync beat'], sourceBeat: ['从哪一拍倒放', 'Rewind from beat'],
+  reverseCurve: ['倒流曲线', 'Reverse curve'], returnCurve: ['回落曲线', 'Return curve'],
+  easeIn: ['缓入', 'Ease in'], cubicIn: ['三次缓入', 'Cubic in'],
+  generate: ['生成关键帧', 'Generate keyframes'],
+  rewindHelp: ['仅替换所选音符的视觉时间。屏幕定位优先，已有倍率仍生效。', 'Replaces only visual time. Screen pins take priority and speed settings still apply.'],
+  rewindOrder: ['请按开始、折返、恢复的顺序填写，恢复拍不能晚于首个音符。', 'Use start < turn < sync. Sync by the first selected note.'],
+  rewindSource: ['倒放起点必须晚于折返时的视觉拍。', 'Start from a visual beat later than the turning point.'],
+  visualBeat: ['视觉时间（拍）', 'Visual time (beats)'], targetBeat: ['视觉拍', 'Visual beat'],
+  visualHelp: ['至少两帧。仅在首末帧之间按视觉拍滚动，末帧两列填相同拍号可接回正常下落。', 'Use at least two keys. Visual time applies only within their range. Match both beats on the last key to rejoin normal scroll.'],
   speed: ['滚动倍率 (×)', 'Speed (×)'], offset: ['向上位移 (%)', 'Upward offset (%)'], opacity: ['不透明度 (%)', 'Opacity (%)'],
   hitOffset: ['命中向上位移 (%)', 'Hit offset (%)'], hitOpacity: ['命中不透明度 (%)', 'Hit opacity (%)'],
   beat: ['节拍', 'Beat'], ms: ['命中后 (ms)', 'Since hit (ms)'], value: ['数值', 'Value'],
@@ -301,4 +351,29 @@ export const notePropertiesCopy = {
   noCommonKeys: ['无共同关键帧', 'No shared keyframes'],
   duplicateTime: ['同一属性的关键帧时间不能重复。', 'Keyframes on the same property must have unique times.'],
   invalidNumber: ['请输入范围内的数字。', 'Enter a number within the allowed range.'],
+} as const
+export const communityCopy = {
+  demo: { zh: '示例数据', en: 'Sample data' },
+  upload: { zh: '上传谱面', en: 'Upload chart' },
+  download: { zh: '下载', en: 'Download' },
+  saved: { zh: '已下载', en: 'Downloaded' },
+  browse: { zh: '全部曲目', en: 'All songs' },
+  search: { zh: '曲名、曲师、@谱师、版本、Lv.19', en: 'Song, artist, @mapper, mix, Lv.19' },
+  audio: { zh: '全部音频', en: 'All audio' },
+  quality: { zh: '全部状态', en: 'All statuses' },
+  stable: { zh: 'Stable · 通过质检', en: 'Stable · Reviewed' },
+  alpha: { zh: 'Alpha · 未审核', en: 'Alpha · Unreviewed' },
+  original: { zh: '原版音频', en: 'Original audio' },
+  uploaded: { zh: '上传', en: 'Uploaded by' },
+  more: { zh: '显示更多', en: 'Show more' },
+  versions: { zh: '个音频版本', en: 'audio versions' },
+  sort: { zh: '谱面排序', en: 'Sort charts' },
+  byLevel: { zh: '难度从低到高', en: 'Level ↑' },
+  byMapper: { zh: '按谱师', en: 'Mapper' },
+  byReview: { zh: 'Stable 优先', en: 'Stable first' },
+  level: { zh: '全部难度', en: 'All levels' },
+  empty: { zh: '没有匹配的谱面', en: 'No matching charts' },
+  reset: { zh: '清除筛选', en: 'Clear filters' },
+  mapper: { zh: '谱师', en: 'Mapper' },
+  notes: { zh: '音符', en: 'notes' },
 } as const
