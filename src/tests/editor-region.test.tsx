@@ -27,6 +27,7 @@ let element: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 const onRegionLine = vi.fn()
 const onRegionMove = vi.fn()
+const onSeek = vi.fn()
 const onNotesChange = vi.fn()
 const onSelectionChange = vi.fn()
 
@@ -46,7 +47,7 @@ afterEach(async () => {
 async function render(region: { start: number; end: number | null } | null = { start: 500, end: 2000 }) {
   await act(async () => root.render(<ChartEditor chart={normalizeChart({ bpm: 120, notes })} currentTime={1000} subdivision={4} tool="region"
     holdStart={null} selectedIds={new Set(region?.end != null ? ['a', 'b'] : [])} region={region} isPlaying={false}
-    onSeek={vi.fn()} onNotesChange={onNotesChange} onHoldStart={vi.fn()} onSelectionChange={onSelectionChange}
+    onSeek={onSeek} onNotesChange={onNotesChange} onHoldStart={vi.fn()} onSelectionChange={onSelectionChange}
     onRegionLine={onRegionLine} onRegionMove={onRegionMove} onTempoLine={vi.fn()} onEffectLine={vi.fn()} onEffectEdit={vi.fn()}
     onZoomChange={vi.fn()} />))
   vi.spyOn(element.querySelector('.lanes')!, 'getBoundingClientRect').mockReturnValue({ width: 400 } as DOMRect)
@@ -56,6 +57,32 @@ async function pointer(target: EventTarget, type: string, x = 50, y = 500) {
   Object.assign(event, { pointerId: 1, pointerType: 'mouse' })
   await act(async () => { target.dispatchEvent(event) })
 }
+
+it('keeps density open across drags and taps until explicitly toggled off', async () => {
+  await render()
+  const toggle = within(element).getByRole('button', { name: 'Note density' })
+  const map = element.querySelector('.minimap')!
+  vi.spyOn(map, 'getBoundingClientRect').mockReturnValue({ bottom: 500, height: 400 } as DOMRect)
+  expect(toggle.getAttribute('aria-pressed')).toBe('false')
+  await act(async () => { fireEvent.click(toggle) })
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  await pointer(map, 'pointerdown', 40, 200)
+  await pointer(window, 'pointermove', 40, 300)
+  expect(onSeek).not.toHaveBeenCalled()
+  await pointer(window, 'pointerup', 40, 300)
+  expect(onSeek).toHaveBeenCalledTimes(1)
+  const duration = normalizeChart({ bpm: 120, notes }).duration
+  expect(onSeek).toHaveBeenCalledWith(duration / 2)
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  await pointer(map, 'pointerdown', 40, 400)
+  await pointer(window, 'pointerup', 40, 400)
+  expect(onSeek).toHaveBeenCalledTimes(2)
+  expect(onSeek).toHaveBeenLastCalledWith(duration / 4)
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  await act(async () => { fireEvent.click(toggle) })
+  expect(toggle.getAttribute('aria-pressed')).toBe('false')
+  expect(onRegionLine).not.toHaveBeenCalled()
+})
 
 it.each([true, false])('pastes region speed effects with notes present: %s', async (withNotes) => {
   const original = normalizeChart({ bpm: 120, duration: 4000, notes: withNotes ? [{ ...notes[0], time: 625 }] : [], effects: [
@@ -411,4 +438,28 @@ it('sets a speed effect at the snapped cursor with Shift+X and reopens it withou
     fireEvent.click(page.getByRole('button', { name: 'Save' }))
     expect(editor.effects()).toMatchObject([{ time: 1125, multiplier }])
   }
+})
+
+it('previews scroll effects on the editor grid while keeping stop and resume markers accessible', async () => {
+  const chart = normalizeChart({ bpm: 120, duration: 5000, notes: [notes[1]], effects: [
+    { id: 'fast', type: 'scrollSpeed', time: 1000, multiplier: 2, transition: 'instant' },
+    { id: 'stop', type: 'scrollSpeed', time: 1750, multiplier: 0, transition: 'instant' },
+    { id: 'resume', type: 'scrollSpeed', time: 3000, multiplier: 1, transition: 'instant' },
+  ] })
+  const editor = await renderKeyboardEditor(chart)
+  const toggle = within(element).getByRole('button', { name: 'Preview SV' })
+  const hold = element.querySelector<HTMLElement>('.editor-note.hold')!
+  const zoom = chart.settings.editorZoom
+  expect(hold.style.height).toBe(`${zoom / 2 + 12}px`)
+  const originalTop = hold.style.top
+  fireEvent.click(toggle)
+  expect(toggle.getAttribute('aria-pressed')).toBe('true')
+  expect(parseFloat(hold.style.top)).toBeCloseTo(500 - zoom * 1.5)
+  const markers = element.querySelectorAll<HTMLElement>('.effect-marker-rail .effect-marker')
+  expect(markers).toHaveLength(3)
+  expect(parseFloat(markers[2].style.top) + 26).toBeLessThanOrEqual(parseFloat(markers[1].style.top))
+  await pointer(element.querySelector('.edit-lane')!, 'pointerdown', 50, 500 - zoom)
+  expect(editor.notes()).toContainEqual(expect.objectContaining({ lane: 0, time: 1500 }))
+  fireEvent.click(toggle)
+  expect(hold.style.top).toBe(originalTop)
 })

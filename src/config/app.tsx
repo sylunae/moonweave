@@ -154,6 +154,9 @@ export const shakeCopy = {
   },
 } as const
 export const editorEffects = {
+  density: { zh: '音符密集度', en: 'Note density' },
+  speedPreview: { zh: '变速预览', en: 'Preview SV' },
+  previewHint: { zh: '让轨道跟随变速特效滚动，保留特效标记', en: 'Preview scroll speed changes with effect markers visible' },
   title: { zh: '特效', en: 'Effects' },
   catalog: { zh: '全部特效', en: 'All effects' },
   search: { zh: '搜索特效', en: 'Search effects' },

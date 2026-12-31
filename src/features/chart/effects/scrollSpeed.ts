@@ -121,6 +121,25 @@ export class ScrollSpeedMap {
     const segment = this.segment(time), delta = time - segment.time
     return segment.position + delta * segment.speed + segment.slope * delta * delta / 2
   }
+  /** At a stop, choose the time closest to the pointer anchor or viewport edge. */
+  timeAtPosition(position: number, anchor: number) {
+    if (position < 0) return position
+    let lo = 0, hi = this.segments.length
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1
+      const segment = this.segments[mid]
+      if (segment.position < position || (segment.position === position && segment.time <= anchor)) lo = mid + 1
+      else hi = mid
+    }
+    const segment = this.segments[Math.max(0, lo - 1)]
+    const { time, endTime, speed, slope } = segment
+    const distance = position - segment.position
+    if (speed === 0 && slope === 0) return distance > 0 ? endTime : Math.min(endTime, Math.max(time, anchor))
+    if (distance <= 0) return time
+    // Invert the integrated linear speed using the mean of start and end speeds.
+    const finalSpeed = Math.sqrt(Math.max(0, speed * speed + 2 * slope * distance))
+    return Math.min(endTime, time + 2 * distance / (speed + finalSpeed))
+  }
   speedAt(time: number) {
     if (time < 0) return 1
     const segment = this.segment(time)

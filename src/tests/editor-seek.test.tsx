@@ -44,7 +44,8 @@ it('flushes wheel preview before transport changes and never commits the old tim
   }
 })
 
-it('pans a touched lane with one seek on release and places notes only on a tap', async () => {
+it.each(['touch', 'mouse'])('pans with %s and seeks once on release', async pointerType => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   const onSeek = vi.fn()
   const onNotesChange = vi.fn()
@@ -53,7 +54,8 @@ it('pans a touched lane with one seek on release and places notes only on a tap'
   document.body.appendChild(element)
   const root = createRoot(element)
   const pointer = (target: EventTarget, type: string, clientY: number, pointerId = 1) =>
-    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: 'touch', isPrimary: pointerId === 1, pointerId, clientY }))
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType,
+      button: pointerType === 'mouse' ? 2 : 0, isPrimary: pointerId === 1, pointerId, clientY }))
 
   try {
     await act(async () => root.render(<ChartEditor chart={chart} currentTime={1000} subdivision={4} tool="note" holdStart={null}
@@ -63,7 +65,7 @@ it('pans a touched lane with one seek on release and places notes only on a tap'
     const lane = element.querySelector('.edit-lane')!
     await act(async () => {
       pointer(lane, 'pointerdown', 300)
-      pointer(lane, 'pointerdown', 310, 2)
+      if (pointerType === 'touch') pointer(lane, 'pointerdown', 310, 2)
       pointer(window, 'pointermove', 300 + chart.settings.editorZoom)
     })
     expect(onSeek).not.toHaveBeenCalled()
@@ -82,6 +84,19 @@ it('pans a touched lane with one seek on release and places notes only on a tap'
 
     await act(async () => { pointer(lane, 'pointerdown', 300) })
     expect(onNotesChange).not.toHaveBeenCalled()
+    if (pointerType === 'mouse') {
+      expect(lane.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))).toBe(false)
+      await act(async () => { pointer(window, 'pointerup', 300) })
+      expect(onSeek).toHaveBeenCalledTimes(1)
+      await act(async () => {
+        pointer(lane, 'pointerdown', 300)
+        pointer(window, 'pointermove', 320)
+        pointer(window, 'pointerup', 299)
+      })
+      expect(onSeek).toHaveBeenLastCalledWith(1000 - 1000 / chart.settings.editorZoom)
+      expect(onNotesChange).not.toHaveBeenCalled()
+      return
+    }
     await act(async () => { pointer(window, 'pointerup', 304) })
     expect(onNotesChange).toHaveBeenCalledExactlyOnceWith([expect.objectContaining({ lane: 0, kind: 'note' })])
   } finally {

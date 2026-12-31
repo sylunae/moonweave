@@ -162,3 +162,14 @@ describe('scroll speed effects', () => {
     expect(restored).toEqual(chart)
   })
 })
+
+it('inverts eased distances and resolves a stopped position relative to the editing anchor', () => {
+  const map = scrollSpeedMap([{ ...ramp('slow', 500, 1500, 0), curve: 'easeOut' }, instant('resume', 3000, 2)])
+  for (const time of [0, 500, 675, 1250, 1490, 3100]) {
+    expect(map.timeAtPosition(map.positionAt(time), 0)).toBeCloseTo(time, 5)
+  }
+  const stopped = map.positionAt(2000)
+  expect(map.timeAtPosition(stopped, 0)).toBeCloseTo(1500)
+  expect(map.timeAtPosition(stopped, 2100)).toBe(2100)
+  expect(map.timeAtPosition(stopped, 4000)).toBe(3000)
+})
